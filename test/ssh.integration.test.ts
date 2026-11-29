@@ -114,9 +114,12 @@ describe('against an in-process SSH server', () => {
   });
 
   describe('with several addresses for one host', () => {
-    // Nothing listens on these loopback addresses, so connecting to them is refused.
-    const dead = '127.0.0.2';
-    const alsoDead = '127.0.0.3';
+    // Two addresses that fail at once on every system: the test server listens on IPv4 only, so the
+    // IPv6 loopback refuses the connection, and a name under .invalid never resolves. Other IPv4
+    // loopback addresses such as 127.0.0.2 will not do: macOS does not answer on them, so a
+    // connection there waits for the whole timeout.
+    const dead = '::1';
+    const alsoDead = 'no-such-host.invalid';
     const live = '127.0.0.1';
 
     const poolFor = (addresses: string[], fingerprint = server.fingerprint, poolOptions = options) => {

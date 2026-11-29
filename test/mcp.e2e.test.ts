@@ -36,7 +36,7 @@ describe('the built server over stdio', () => {
           },
           // The same server, reached through a list whose first address does not answer.
           roaming: {
-            host: ['127.0.0.2', '127.0.0.1'],
+            host: ['::1', '127.0.0.1'],
             port: sshServer.port,
             username: TEST_USER,
             auth: { type: 'password', env: 'BOX_PASSWORD' },
@@ -76,7 +76,7 @@ describe('the built server over stdio', () => {
     const { text } = await callText('ssh_list_hosts', {});
     expect(text.split('\n')).toEqual([
       `box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell) - test server`,
-      `roaming: ${TEST_USER}@127.0.0.2 or 127.0.0.1:${sshServer.port} (not connected, posix shell)`,
+      `roaming: ${TEST_USER}@::1 or 127.0.0.1:${sshServer.port} (not connected, posix shell)`,
     ]);
     expect(text).not.toContain(TEST_PASSWORD);
   });

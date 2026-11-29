@@ -20,16 +20,24 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - Background transfers: `ssh_transfer_start`, `ssh_transfer_status` and `ssh_transfer_cancel`. A transfer runs in its own process, reconnects after a dropped connection and continues partly copied files, tries a failing file 3 times and still copies everything else, can verify SHA-256 checksums, and keeps a report of every file it could not copy. It has two time limits: `maxIdleHours` (default 12) ends it when nothing has been copied for that long, and the optional `maxHours` ends it that long after the start whatever it is doing.
 - A host's `host` setting can be a list of addresses for the same machine. They are tried in order until an SSH server answers, so a host stays reachable when its name stops resolving or its address changes. Every address gets the same host key check, and an untrusted key or a refused login is reported instead of moving on to the next address. `ssh_list_hosts` shows which address an open connection is using.
 
+- The server can be run straight from GitHub with `npx -y github:jiwonchang/mcp-ssh`; npm builds it on install.
+- macOS is tested in CI alongside Linux and Windows.
+
 ### Security
 
 - Commits are scanned for private data (addresses, key fingerprints, tokens, home directory paths, forbidden files) by Git hooks and in CI.
 
 ### Changed
 
+- The package is named `@jiwonchang/mcp-ssh`, because `mcp-ssh` on the npm registry is an unrelated project. The command it installs is still `mcp-ssh`.
+- Node.js 22 or later is required. Node.js 20 was claimed before but never tested.
+- `npm install` now also compiles the server, so a separate `npm run build` is not needed after a fresh checkout.
 - `ssh_upload` and `ssh_download` copy up to 32 files at once and walk directories in parallel, which makes trees of small files several times faster. A re-run that skips existing files lists each directory once instead of checking every file.
 - Each transferred file's size is checked against its source before it is moved into place; a short copy fails the transfer instead of being kept.
 
 ### Fixed
 
+- `npm install` no longer fails on Windows when the folder is not a Git checkout (a downloaded ZIP) or Git is not installed.
+- `npm install` no longer changes the hooks setting of a surrounding repository when the folder sits inside one.
 - The `ssh_exec` timeout now covers the whole call. Previously it started only once the host had accepted the command, so a host that never answered could hang the call.
 - `ssh_upload` and `ssh_download` now create missing parent folders of the destination. Previously an upload into a folder that did not exist failed with "No such file".
