@@ -145,6 +145,40 @@ describe('SFTP against an in-process SSH server', () => {
     await expect(upload(await box(), tree, '/plain-file/sub', { overwrite: false })).rejects.toThrow(/not a directory/);
   });
 
+  it('copies many files side by side without losing or altering any', async () => {
+    const source = join(local, 'many');
+    const expected = new Map<string, string>();
+    for (let d = 0; d < 6; d++) {
+      const dir = join(source, `d${d}`, 'inner');
+      mkdirSync(dir, { recursive: true });
+      for (let f = 0; f < 25; f++) {
+        const body = `${d}-${f}-`.repeat(f * 40);
+        writeFileSync(join(dir, `f${f}.txt`), body);
+        expected.set(`d${d}/inner/f${f}.txt`, body);
+      }
+    }
+    const sent = await upload(await box(), source, '/many', { overwrite: false });
+    expect(sent.files).toBe(150);
+    for (const [path, body] of expected) expect(readFileSync(remote('many', ...path.split('/')), 'utf8')).toBe(body);
+
+    const back = join(local, 'many-back');
+    const fetched = await download(await box(), '/many', back, { overwrite: false });
+    expect(fetched).toEqual({ ...sent });
+    for (const [path, body] of expected) expect(readFileSync(join(back, ...path.split('/')), 'utf8')).toBe(body);
+
+    expect(await upload(await box(), source, '/many', { overwrite: false })).toEqual({ files: 0, bytes: 0, skipped: 150 });
+  });
+
+  it('reports a file that cannot be placed and leaves no temporary files behind', async () => {
+    const source = join(local, 'blocked');
+    mkdirSync(source);
+    for (let f = 0; f < 20; f++) writeFileSync(join(source, `f${f}.txt`), `file ${f}`);
+    mkdirSync(remote('blocked', 'f7.txt'), { recursive: true });
+
+    await expect(upload(await box(), source, '/blocked', { overwrite: true })).rejects.toThrow(/uploading .*f7\.txt/);
+    expect(readdirSync(remote('blocked')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('gives up on a request the host never answers and reconnects afterwards', async () => {
     timeouts.requestMs = 150;
     const stuck = await box();

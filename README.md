@@ -10,7 +10,7 @@ An agent with a shell can already run `ssh host "command"`. This server adds wha
 - **Bounded output.** Command output is capped, keeping the start and end and dropping the middle, so a large log cannot flood the model's context.
 - **Credential isolation.** The model refers to hosts by name. Keys, passwords and passphrases never appear in tool input or output, and cannot be placed in the config file.
 - **Strict host key checking.** A host must match a pinned fingerprint or your `known_hosts`. The model has no way to accept a new key.
-- **File operations over SFTP.** Reading and writing files does not depend on shell quoting, and writes are atomic. Whole directory trees and binary files transfer directly, without passing through the model.
+- **File operations over SFTP.** Reading and writing files does not depend on shell quoting, and writes are atomic. Whole directory trees and binary files transfer directly, without passing through the model. Files are copied in parallel, and each one is size-checked before it replaces anything.
 - **No call hangs forever.** Commands have a timeout that covers the whole call, and a file operation the host stops answering is abandoned, the connection dropped, and the next call reconnects.
 
 > **Status: early development (`0.1.0-dev`).** The tools below work and are tested. See [Roadmap](#roadmap) for what is not built yet.

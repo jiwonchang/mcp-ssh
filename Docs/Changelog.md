@@ -16,6 +16,11 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - Stall protection: a file operation the host stops answering fails after 30 seconds (60 seconds without progress for a transfer), and the connection is dropped so the next call reconnects.
 - Per-host `shell` setting (`posix` or `cmd`) so the `cwd` option of `ssh_exec` works on Windows hosts; `ssh_list_hosts` shows each host's shell.
 
+### Changed
+
+- `ssh_upload` and `ssh_download` copy up to 32 files at once and walk directories in parallel, which makes trees of small files several times faster. A re-run that skips existing files lists each directory once instead of checking every file.
+- Each transferred file's size is checked against its source before it is moved into place; a short copy fails the transfer instead of being kept.
+
 ### Fixed
 
 - The `ssh_exec` timeout now covers the whole call. Previously it started only once the host had accepted the command, so a host that never answered could hang the call.
