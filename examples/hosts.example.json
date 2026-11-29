@@ -13,7 +13,7 @@
       "hostKeyFingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     },
     "lab": {
-      "host": "10.0.0.5",
+      "host": "198.51.100.5",
       "username": "pi",
       "auth": { "type": "password", "env": "LAB_PASSWORD" }
     }

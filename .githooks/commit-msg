@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks commit messages that contain private data. See scripts/check-private.mjs.
+exec node "$(git rev-parse --show-toplevel)/scripts/check-private.mjs" --message "$1"

@@ -8,6 +8,7 @@ MCP server (TypeScript, stdio transport) that gives AI agents SSH access to conf
 - `npm run build` compiles `src/` to `dist/`.
 - `npm test` builds, then runs every test with Vitest. The end-to-end test launches `dist/index.js`, so it needs the build.
 - `npx vitest run test/unit.test.ts` runs one file (no build needed for unit and integration tests).
+- `npm run check:private` scans every tracked file for private data.
 
 There is no linter or formatter configured. Follow `.editorconfig` and the style of the surrounding code.
 
@@ -39,4 +40,6 @@ There is no linter or formatter configured. Follow `.editorconfig` and the style
 - Record every user-visible change under `Unreleased` in `Docs/Changelog.md`.
 - Versioning and release steps: `Docs/Conventions/Versioning.md`. Branching and PRs: `Docs/Conventions/DevelopmentWorkflow.md`.
 - This repository is public. Never commit a real `hosts.json`, hostnames, fingerprints of real machines, `.env` files or `.mcp.json`.
+- **Hard rule: every commit is scanned for private data, and nothing is pushed unscanned.** The hooks in `.githooks/` run `scripts/check-private.mjs` on the staged changes and the commit message. Before the first commit in a clone, confirm `git config core.hooksPath` prints `.githooks` (`npm install` sets it). Never bypass the scan (`--no-verify`, unsetting `core.hooksPath`, editing the rules to get a commit through). If it reports a finding, remove the data; if you believe the finding is wrong, stop and ask the user.
+- When a new private value comes up (an address, machine name, account name, key fingerprint), add it to the untracked `.private-patterns` file so the scan knows it.
 - Commit, push, open or merge PRs, tag and publish releases only when the user asks for that step.

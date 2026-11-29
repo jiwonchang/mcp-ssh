@@ -23,5 +23,6 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm run check:private
       - run: npm run typecheck
       - run: npm test
