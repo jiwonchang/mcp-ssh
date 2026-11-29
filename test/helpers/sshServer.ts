@@ -20,9 +20,14 @@ export interface TestSshServer {
  * It has no SFTP subsystem.
  */
 export async function startTestSshServer(): Promise<TestSshServer> {
-  const hostKey = utils.generateKeyPairSync('ed25519');
-  const parsed = utils.parseKey(hostKey.private);
-  if (parsed instanceof Error) throw parsed;
+  // About 1 in 300 keys from ssh2's ed25519 generator is rejected by ssh2's own
+  // parser ("Malformed OpenSSH private key"), so generate until one parses.
+  let hostKey = utils.generateKeyPairSync('ed25519');
+  let parsed = utils.parseKey(hostKey.private);
+  while (parsed instanceof Error) {
+    hostKey = utils.generateKeyPairSync('ed25519');
+    parsed = utils.parseKey(hostKey.private);
+  }
 
   const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
     client.on('error', () => {});
