@@ -53,7 +53,7 @@ describe('background transfer engine', () => {
       host: 'box',
       overwrite: false,
       verify: false,
-      maxHours: 1,
+      maxIdleHours: 1,
       ...spec,
     });
     await runJob(state, pool, cancelled);
@@ -165,6 +165,54 @@ describe('background transfer engine', () => {
     expect(state.status).toBe('cancelled');
     expect(existsSync(remote('cancel.bin'))).toBe(false);
     expect(leftovers(server.root)).toEqual([]);
+  });
+
+  it('gives up when nothing has been copied for the no-progress limit', async () => {
+    const source = join(local, 'stuck.bin');
+    writeFileSync(source, randomBytes(2 * 1024 * 1024));
+    // The host accepts the connection but drops it at every write, so no byte is ever acknowledged.
+    server.hooks.onWrite = () => server.dropConnections();
+
+    const state = await run({ direction: 'upload', localPath: source, remotePath: '/stuck.bin', maxIdleHours: 0.5 / 3600 });
+    expect(state.status).toBe('failed');
+    expect(state.message).toMatch(/no progress/);
+    expect(state.reconnects).toBeGreaterThanOrEqual(1);
+    expect(existsSync(remote('stuck.bin'))).toBe(false);
+    // The host could not be reached to tidy up, so the partial file stays, under its temporary name only.
+    expect(leftovers(server.root)).toEqual(['stuck.bin.mcp-ssh-part']);
+    rmSync(remote('stuck.bin.mcp-ssh-part'));
+  });
+
+  it('stops a healthy copy at the total time limit, and only when one is set', async () => {
+    const source = join(local, 'long.bin');
+    writeFileSync(source, randomBytes(4 * 1024 * 1024));
+    const state = newJobState({
+      id: 't-test-limit0',
+      host: 'box',
+      direction: 'upload',
+      localPath: source,
+      remotePath: '/long.bin',
+      overwrite: false,
+      verify: false,
+      maxIdleHours: 1,
+      maxHours: 1,
+    });
+    // Part way through, move the recorded start two hours back: the copy is now past its limit while still working.
+    server.hooks.onWrite = (_path, offset) => {
+      if (offset >= 1024 * 1024) state.startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    };
+    await runJob(state, pool, () => false);
+    expect(state.status).toBe('failed');
+    expect(state.message).toMatch(/total time limit/);
+    expect(existsSync(remote('long.bin'))).toBe(false);
+    expect(leftovers(server.root)).toEqual([]);
+
+    // Without a total limit the same late start changes nothing.
+    const unlimited = newJobState({ ...state.spec, id: 't-test-limit1', maxHours: undefined });
+    unlimited.startedAt = new Date(Date.now() - 200 * 3_600_000).toISOString();
+    server.hooks.onWrite = undefined;
+    await runJob(unlimited, pool, () => false);
+    expect(unlimited).toMatchObject({ status: 'completed', filesCopied: 1 });
   });
 
   it('fails at once when the source does not exist or the host is unknown', async () => {

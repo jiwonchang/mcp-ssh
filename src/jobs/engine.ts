@@ -46,8 +46,10 @@ export interface JobSpec {
   overwrite: boolean;
   /** Read every copied file back and compare SHA-256 checksums before it is moved into place. */
   verify: boolean;
-  /** Give up after this long. */
-  maxHours: number;
+  /** Give up when nothing has been copied for this long. A copy that keeps making progress is never stopped by this. */
+  maxIdleHours: number;
+  /** Stop this long after the start, even in the middle of copying. Left out, there is no limit on total time. */
+  maxHours?: number | undefined;
 }
 
 export interface JobFailure {
@@ -63,6 +65,8 @@ export interface JobState {
   phase: 'starting' | 'scanning' | 'copying' | 'waiting to reconnect' | 'finished';
   startedAt: string;
   updatedAt: string;
+  /** When data was last copied or a file last settled (to the second). The no-progress limit counts from here. */
+  lastProgressAt: string;
   finishedAt?: string;
   filesTotal: number;
   filesCopied: number;
@@ -95,6 +99,7 @@ export function newJobState(spec: JobSpec): JobState {
     phase: 'starting',
     startedAt: now,
     updatedAt: now,
+    lastProgressAt: now,
     filesTotal: 0,
     filesCopied: 0,
     filesSkipped: 0,
@@ -189,9 +194,24 @@ async function hashLocal(path: string): Promise<string> {
  * finishes the rest of the tree when a file cannot be copied. `state` is
  * updated as it goes, for the caller to save and show.
  */
-export async function runJob(state: JobState, pool: ConnectionPool, isCancelled: () => boolean): Promise<void> {
+export async function runJob(state: JobState, pool: ConnectionPool, cancelRequested: () => boolean): Promise<void> {
   const { spec } = state;
-  const deadline = Date.parse(state.startedAt) + spec.maxHours * 3_600_000;
+  // Two separate limits. The first moves forward with every sign of progress, so it only ends a transfer
+  // that is stuck. The second is optional and ends the transfer whatever it is doing.
+  let lastProgress = Date.now();
+  let progressStamped = lastProgress;
+  const progressed = () => {
+    lastProgress = Date.now();
+    if (lastProgress - progressStamped >= 1000) {
+      progressStamped = lastProgress;
+      state.lastProgressAt = new Date(lastProgress).toISOString();
+    }
+  };
+  const idleDeadline = () => lastProgress + spec.maxIdleHours * 3_600_000;
+  // Read from the state each time, so the limit follows the recorded start.
+  const outOfTime = () => spec.maxHours !== undefined && Date.now() >= Date.parse(state.startedAt) + spec.maxHours * 3_600_000;
+  /** Whether work in progress should be abandoned: the user cancelled, or the total time limit passed. */
+  const isCancelled = () => cancelRequested() || outOfTime();
   const checkpoints = new Map<string, Checkpoint>();
   const directories = new Map<string, Promise<DirInfo>>();
   let uploadBase = '.';
@@ -213,15 +233,16 @@ export async function runJob(state: JobState, pool: ConnectionPool, isCancelled:
     }
   };
 
-  /** Waits, waking early if the job is cancelled or runs out of time. */
+  /** Waits, waking early if the job is cancelled or reaches one of its limits. */
   const pause = async (ms: number) => {
-    const until = Math.min(Date.now() + ms, deadline);
+    const until = Math.min(Date.now() + ms, idleDeadline());
     while (Date.now() < until && !isCancelled()) await new Promise((resolve) => setTimeout(resolve, Math.min(250, ms)));
   };
 
   const count = (entry: Entry, bytes: number) => {
     entry.counted += bytes;
     state.bytesDone += bytes;
+    if (bytes > 0) progressed();
   };
 
   // ---- scanning the source ----
@@ -561,6 +582,7 @@ export async function runJob(state: JobState, pool: ConnectionPool, isCancelled:
             spec.direction === 'upload' ? uploadFile(link, entry) : downloadFile(link, entry),
             link.lost,
           ]);
+          progressed();
           if (outcome === 'copied') {
             state.filesCopied++;
             state.bytesCopied += entry.counted;
@@ -600,10 +622,16 @@ export async function runJob(state: JobState, pool: ConnectionPool, isCancelled:
   let delay = jobSettings.reconnectDelayMs;
 
   for (;;) {
-    if (isCancelled()) return finish('cancelled', todo ? `${todo.filter((entry) => entry.kind === 'file').length} file(s) were not copied` : undefined);
-    if (Date.now() >= deadline) {
-      const left = todo ? `${todo.filter((entry) => entry.kind === 'file').length} file(s)` : 'the transfer';
-      return finish('failed', `gave up after ${spec.maxHours} hour(s) with ${left} not copied. Last problem: ${state.lastError ?? 'none recorded'}`);
+    const left = todo ? `${todo.filter((entry) => entry.kind === 'file').length} file(s)` : 'the transfer';
+    if (cancelRequested()) return finish('cancelled', todo ? `${left} were not copied` : undefined);
+    if (outOfTime()) {
+      return finish('failed', `stopped at its total time limit of ${spec.maxHours} hour(s) with ${left} not copied. Start it again to copy what is missing`);
+    }
+    if (Date.now() >= idleDeadline()) {
+      return finish(
+        'failed',
+        `gave up after ${spec.maxIdleHours} hour(s) with no progress and ${left} not copied. Last problem: ${state.lastError ?? 'none recorded'}`,
+      );
     }
 
     let link: Link;
@@ -653,6 +681,7 @@ export async function runJob(state: JobState, pool: ConnectionPool, isCancelled:
         const files = todo.filter((entry) => entry.kind === 'file');
         state.filesTotal = files.length + state.filesFailed;
         state.bytesTotal = files.reduce((sum, entry) => sum + entry.size, 0);
+        progressed();
       }
       state.phase = 'copying';
       todo = await pass(link, todo);

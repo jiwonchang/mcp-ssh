@@ -303,7 +303,18 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
           .boolean()
           .default(false)
           .describe('Read every copied file back and compare checksums before keeping it. Roughly doubles the time for large files'),
-        maxHours: z.number().min(0.01).max(168).default(12).describe('Give up after this many hours'),
+        maxIdleHours: z
+          .number()
+          .min(0.01)
+          .max(168)
+          .default(12)
+          .describe('Give up when nothing has been copied for this many hours. Never stops a copy that is still making progress'),
+        maxHours: z
+          .number()
+          .min(0.01)
+          .max(720)
+          .optional()
+          .describe('Stop this many hours after the start, even in the middle of copying. Leave out for no limit on total time'),
       }),
       annotations: { destructiveHint: true, openWorldHint: true },
     },
@@ -404,6 +415,12 @@ function describeJob(state: JobState): string {
   if (state.reconnects) lines.push(`reconnected ${state.reconnects} time(s)`);
   if (state.retries) lines.push(`retried a failing file ${state.retries} time(s)`);
   if (state.lastError) lines.push(`current problem: ${state.lastError}`);
+  if (state.status === 'running' && !abandoned(state)) {
+    const idleEnd = new Date(Date.parse(state.lastProgressAt) + spec.maxIdleHours * 3_600_000).toISOString();
+    const hardEnd =
+      spec.maxHours === undefined ? '' : `; stops in any case at ${new Date(Date.parse(state.startedAt) + spec.maxHours * 3_600_000).toISOString()}`;
+    lines.push(`last progress ${state.lastProgressAt}; gives up if nothing more is copied by ${idleEnd}${hardEnd}`);
+  }
   if (state.message) lines.push(state.message);
   if (state.failures.length > 0) {
     lines.push('could not be copied:');
