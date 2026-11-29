@@ -126,6 +126,29 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
   );
 
   server.registerTool(
+    'ssh_reconnect',
+    {
+      title: 'Reconnect to a host',
+      description:
+        'Closes the connection to a host and opens a new one. A connection keeps the environment the host gave it ' +
+        'when it was opened, so use this when a command still sees old state after a change on the host: ' +
+        'for example PATH after installing software on a Windows host, or new group membership. ' +
+        'Anything still running on the old connection is cut off. ' +
+        'A connection that dropped by itself needs no reconnect; the next call opens one.',
+      inputSchema: z.object({ host }),
+      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const wasConnected = pool.isConnected(args.host);
+        await pool.reconnect(args.host);
+        return wasConnected
+          ? `closed the connection to ${args.host} and opened a new one`
+          : `connected to ${args.host} (there was no open connection to close)`;
+      }),
+  );
+
+  server.registerTool(
     'ssh_read_file',
     {
       title: 'Read a remote file',

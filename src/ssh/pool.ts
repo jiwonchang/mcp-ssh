@@ -70,6 +70,21 @@ export class ConnectionPool {
     }
   }
 
+  /**
+   * Closes a host's connection, if one is open, and opens a new one. A host
+   * fixes parts of a session's environment when the connection is made, so this
+   * is how a later change on the host (PATH after an install, for example) is
+   * picked up.
+   */
+  reconnect(name: string): Promise<Client> {
+    const existing = this.connections.get(name);
+    if (existing) {
+      this.connections.delete(name);
+      existing.then((client) => client.destroy(), () => {});
+    }
+    return this.get(name);
+  }
+
   isConnected(name: string): boolean {
     return this.connections.has(name);
   }

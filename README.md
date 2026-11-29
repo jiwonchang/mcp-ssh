@@ -21,6 +21,7 @@ An agent with a shell can already run `ssh host "command"`. This server adds wha
 |---|---|
 | `ssh_list_hosts` | Lists configured hosts and whether each is connected. |
 | `ssh_exec` | Runs a non-interactive command. Returns exit code, stdout and stderr. Takes `cwd`, `timeoutSec` and `maxOutputBytes`. |
+| `ssh_reconnect` | Closes the connection to a host and opens a new one, to pick up a change in the host's environment. |
 | `ssh_read_file` | Reads a file, or a byte range of one. |
 | `ssh_write_file` | Creates or replaces a file atomically, keeping an existing file's permissions. |
 | `ssh_list_dir` | Lists a directory with type, size and modification time. |
@@ -73,6 +74,23 @@ Authentication methods:
 #### Windows hosts
 
 Windows hosts running the built-in OpenSSH server work with `"shell": "cmd"`, which is that server's default shell. Commands are then written for `cmd.exe`. File tools take paths in SFTP form, either relative to the user's home directory or absolute like `/C:/Users/name/file.txt`. A host whose default SSH shell was changed to PowerShell is not supported by the `cwd` option.
+
+Things to know when installing software on a Windows host over SSH:
+
+- **A new `PATH` is not seen straight away.** An installer that changes the system `PATH` does not change it for SSH sessions. Two things hold the old value, and both need refreshing:
+  1. The `sshd` service keeps the environment it started with and hands it to every new connection. Restart the service, or reboot the host.
+  2. The pooled connection keeps the environment it was opened with, even after the service restarts. Call `ssh_reconnect` afterwards.
+
+  Until then, run the new program by its full path.
+- **Restart `sshd` from a scheduled task, not from the session.** A restart run inside an SSH session can be cut off after the stop and before the start, which leaves the host unreachable. A one-off task run by the system account finishes regardless of the session. This needs an administrator account:
+
+  ```bat
+  schtasks /create /tn RestartSshdOnce /tr "cmd /c net stop sshd & net start sshd" /sc once /st 23:59 /ru SYSTEM /f
+  schtasks /run /tn RestartSshdOnce
+  ```
+
+  Then check that `sc query sshd` reports `RUNNING`, delete the task with `schtasks /delete /tn RestartSshdOnce /f`, and call `ssh_reconnect`. If the service does not come back, someone has to start it at the machine, so get the owner's agreement first.
+- **Programs installed from the Microsoft Store may not run.** Their commands are app execution aliases under `AppData\Local\Microsoft\WindowsApps`, and starting one over SSH can fail with `Access is denied` (seen with the Store version of PowerShell 7). Install the regular installer version, which puts a real executable under `Program Files`.
 
 ### 2. Trust each host key
 

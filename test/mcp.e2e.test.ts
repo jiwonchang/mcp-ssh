@@ -74,6 +74,7 @@ describe('the built server over stdio', () => {
       'ssh_list_dir',
       'ssh_list_hosts',
       'ssh_read_file',
+      'ssh_reconnect',
       'ssh_upload',
       'ssh_write_file',
     ]);
@@ -107,6 +108,25 @@ describe('the built server over stdio', () => {
     const { text, isError } = await callText('ssh_exec', { host: 'box', command: 'uptime' });
     expect(isError).toBe(false);
     expect(text).toMatch(/^exit code 0 after \d+ ms\n--- stdout ---\nran: uptime$/);
+  });
+
+  it('reconnects to a host and keeps working', async () => {
+    await callText('ssh_exec', { host: 'box', command: 'uptime' });
+
+    const reconnected = await callText('ssh_reconnect', { host: 'box' });
+    expect(reconnected).toEqual({ text: 'closed the connection to box and opened a new one', isError: false });
+
+    const hosts = await callText('ssh_list_hosts', {});
+    expect(hosts.text).toContain('(connected, posix shell)');
+
+    const { text } = await callText('ssh_exec', { host: 'box', command: 'uptime' });
+    expect(text).toMatch(/^exit code 0 /);
+  });
+
+  it('reports an unknown host on reconnect as a tool error', async () => {
+    const { text, isError } = await callText('ssh_reconnect', { host: 'nope' });
+    expect(isError).toBe(true);
+    expect(text).toContain('unknown host "nope"');
   });
 
   it('returns failures as tool errors the model can read', async () => {
