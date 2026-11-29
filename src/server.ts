@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import type { Config } from './config.js';
+import { hostAddresses, type Config } from './config.js';
 import { exec, type ExecResult } from './ssh/exec.js';
 import type { ConnectionPool } from './ssh/pool.js';
 import { spawn } from 'node:child_process';
@@ -76,9 +76,11 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
         return names
           .map((name) => {
             const entry = config.hosts[name]!;
-            const state = pool.isConnected(name) ? 'connected' : 'not connected';
+            const addresses = hostAddresses(entry);
+            const via = addresses.length > 1 ? pool.connectedAddress(name) : undefined;
+            const state = !pool.isConnected(name) ? 'not connected' : via ? `connected via ${via}` : 'connected';
             const description = entry.description ? ` - ${entry.description}` : '';
-            return `${name}: ${entry.username}@${entry.host}:${entry.port} (${state}, ${entry.shell} shell)${description}`;
+            return `${name}: ${entry.username}@${addresses.join(' or ')}:${entry.port} (${state}, ${entry.shell} shell)${description}`;
           })
           .join('\n');
       }),

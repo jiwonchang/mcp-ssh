@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Client, type ConnectConfig } from 'ssh2';
-import { expandHome, type Config, type HostConfig } from '../config.js';
+import { expandHome, hostAddresses, type Config, type HostConfig } from '../config.js';
 import { checkKnownHosts, fingerprint } from './hostkey.js';
 import { StallError } from './sftp.js';
 
@@ -12,12 +12,19 @@ export interface PoolOptions {
   readyTimeoutMs?: number;
 }
 
+interface Connected {
+  client: Client;
+  address: string;
+}
+
 /**
  * Keeps one SSH connection per configured host. Connections open on first use,
  * stay alive between tool calls, and are re-opened on the next call after a drop.
  */
 export class ConnectionPool {
   private readonly connections = new Map<string, Promise<Client>>();
+  /** The address each open connection was made to. */
+  private readonly addresses = new Map<string, string>();
   private readonly env: NodeJS.ProcessEnv;
   private readonly knownHostsPath: string;
   private readonly readyTimeoutMs: number;
@@ -41,8 +48,16 @@ export class ConnectionPool {
       return Promise.reject(new Error(`unknown host "${name}". Configured hosts: ${known}`));
     }
 
-    const connection = this.connect(name, host);
+    this.addresses.delete(name);
+    const attempt = this.connect(name, host);
+    const connection = attempt.then((connected) => connected.client);
     this.connections.set(name, connection);
+    attempt.then(
+      (connected) => {
+        if (this.connections.get(name) === connection) this.addresses.set(name, connected.address);
+      },
+      () => {},
+    );
     const forget = () => {
       if (this.connections.get(name) === connection) this.connections.delete(name);
     };
@@ -97,6 +112,11 @@ export class ConnectionPool {
     return this.connections.has(name);
   }
 
+  /** The address the host's open connection was made to, if it has one. */
+  connectedAddress(name: string): string | undefined {
+    return this.connections.has(name) ? this.addresses.get(name) : undefined;
+  }
+
   async closeAll(): Promise<void> {
     const pending = [...this.connections.values()];
     this.connections.clear();
@@ -105,45 +125,78 @@ export class ConnectionPool {
     }
   }
 
-  private connect(name: string, host: HostConfig): Promise<Client> {
-    return new Promise((resolve, reject) => {
+  /**
+   * Tries the host's addresses in order. The next address is tried only when
+   * no SSH server answered at the current one. Once a server has presented its
+   * host key, the outcome at that address is final: a key that is not trusted
+   * or a refused login is reported, never passed over.
+   */
+  private async connect(name: string, host: HostConfig): Promise<Connected> {
+    const addresses = hostAddresses(host);
+    const auth = this.authOptions(name, host);
+    const unreachable: string[] = [];
+
+    for (const address of addresses) {
+      // With several addresses, messages say which one they are about.
+      const target = addresses.length > 1 ? `"${name}" (at ${address})` : `"${name}"`;
+      const attempt = await this.connectTo(target, host, address, auth);
+      if ('client' in attempt) return { client: attempt.client, address };
+      if (attempt.answered || addresses.length === 1) throw new Error(attempt.message);
+      unreachable.push(`${address} (${attempt.reason})`);
+    }
+    throw new Error(`could not connect to "${name}": no address answered: ${unreachable.join('; ')}`);
+  }
+
+  private connectTo(
+    target: string,
+    host: HostConfig,
+    address: string,
+    auth: Partial<ConnectConfig>,
+  ): Promise<{ client: Client } | { answered: boolean; message: string; reason: string }> {
+    return new Promise((resolve) => {
       const client = new Client();
+      let answered = false;
       let hostKeyError: string | undefined;
 
       const connectConfig: ConnectConfig = {
-        host: host.host,
+        host: address,
         port: host.port,
         username: host.username,
         readyTimeout: this.readyTimeoutMs,
         keepaliveInterval: 15_000,
         keepaliveCountMax: 3,
         hostVerifier: (key: Buffer) => {
-          hostKeyError = this.verifyHostKey(name, host, key);
+          answered = true;
+          hostKeyError = this.verifyHostKey(target, host, address, key);
           return hostKeyError === undefined;
         },
-        ...this.authOptions(name, host),
+        ...auth,
       };
 
       client.once('ready', () => {
         client.removeAllListeners('error');
         // Errors after the handshake surface as a close; without a listener they would crash the process.
         client.on('error', () => {});
-        resolve(client);
+        resolve({ client });
       });
       client.once('error', (error) => {
         client.end();
-        reject(new Error(hostKeyError ?? `could not connect to "${name}": ${error.message}`));
+        resolve({
+          answered,
+          message: hostKeyError ?? `could not connect to ${target}: ${error.message}`,
+          reason: error.message,
+        });
       });
       client.connect(connectConfig);
     });
   }
 
   /** Returns an error message when the host key must not be trusted. */
-  private verifyHostKey(name: string, host: HostConfig, key: Buffer): string | undefined {
+  private verifyHostKey(target: string, host: HostConfig, address: string, key: Buffer): string | undefined {
     const actual = fingerprint(key);
     if (host.hostKeyFingerprint) {
       if (host.hostKeyFingerprint.replace(/=+$/, '') === actual) return undefined;
-      return `host key for "${name}" does not match the pinned hostKeyFingerprint (server presented ${actual}). Connection refused.`;
+      return `host key for ${target} does not match the pinned hostKeyFingerprint (server presented ${actual}). Connection refused.`;
     }
 
     let knownHosts = '';
@@ -152,15 +205,15 @@ export class ConnectionPool {
     } catch {
       // No known_hosts file: every host is unknown.
     }
-    switch (checkKnownHosts(knownHosts, host.host, host.port, key)) {
+    switch (checkKnownHosts(knownHosts, address, host.port, key)) {
       case 'trusted':
         return undefined;
       case 'changed':
-        return `host key for "${name}" differs from the one in known_hosts (server presented ${actual}). This can mean the server was reinstalled or the connection is being intercepted. Connection refused.`;
+        return `host key for ${target} differs from the one in known_hosts (server presented ${actual}). This can mean the server was reinstalled or the connection is being intercepted. Connection refused.`;
       case 'revoked':
-        return `host key for "${name}" is marked @revoked in known_hosts. Connection refused.`;
+        return `host key for ${target} is marked @revoked in known_hosts. Connection refused.`;
       case 'unknown':
-        return `host key for "${name}" is not trusted yet (server presented ${actual}). The user must verify it and either connect once with \`ssh\` to record it in known_hosts or set hostKeyFingerprint in the mcp-ssh config.`;
+        return `host key for ${target} is not trusted yet (server presented ${actual}). The user must verify it and either connect once with \`ssh\` to record it in known_hosts or set hostKeyFingerprint in the mcp-ssh config.`;
     }
   }
 

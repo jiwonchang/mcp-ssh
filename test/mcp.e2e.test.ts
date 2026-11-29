@@ -34,6 +34,14 @@ describe('the built server over stdio', () => {
             hostKeyFingerprint: sshServer.fingerprint,
             description: 'test server',
           },
+          // The same server, reached through a list whose first address does not answer.
+          roaming: {
+            host: ['127.0.0.2', '127.0.0.1'],
+            port: sshServer.port,
+            username: TEST_USER,
+            auth: { type: 'password', env: 'BOX_PASSWORD' },
+            hostKeyFingerprint: sshServer.fingerprint,
+          },
         },
       }),
     );
@@ -66,9 +74,21 @@ describe('the built server over stdio', () => {
 
   it('lists hosts without exposing credentials', async () => {
     const { text } = await callText('ssh_list_hosts', {});
-    expect(text).toBe(`box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell) - test server`);
+    expect(text.split('\n')).toEqual([
+      `box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell) - test server`,
+      `roaming: ${TEST_USER}@127.0.0.2 or 127.0.0.1:${sshServer.port} (not connected, posix shell)`,
+    ]);
     expect(text).not.toContain(TEST_PASSWORD);
   });
+
+  it('falls back to a later address and shows which one is in use', async () => {
+    const { text, isError } = await callText('ssh_exec', { host: 'roaming', command: 'uptime' });
+    expect(isError).toBe(false);
+    expect(text).toMatch(/^exit code 0 /);
+
+    const hosts = await callText('ssh_list_hosts', {});
+    expect(hosts.text).toContain('(connected via 127.0.0.1, posix shell)');
+  }, 20_000);
 
   it('advertises its tools', async () => {
     const { tools } = await client.listTools();
