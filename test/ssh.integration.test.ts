@@ -18,6 +18,7 @@ describe('against an in-process SSH server', () => {
         username: TEST_USER,
         auth: { type: 'password', env: 'TEST_PASSWORD' },
         hostKeyFingerprint,
+        shell: 'posix',
       },
     },
   });

@@ -28,6 +28,8 @@ const hostSchema = z.strictObject({
     .string()
     .regex(/^SHA256:[A-Za-z0-9+/]{43}=?$/, 'expected a SHA256:<base64> fingerprint')
     .optional(),
+  /** The shell the host runs commands in: `posix` (sh, bash, zsh) or `cmd` (Windows OpenSSH default). */
+  shell: z.enum(['posix', 'cmd']).default('posix'),
   description: z.string().optional(),
 });
 

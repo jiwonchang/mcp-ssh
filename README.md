@@ -58,6 +58,7 @@ Create `~/.mcp-ssh/hosts.json` (or point the `MCP_SSH_CONFIG` environment variab
 | `port` | `22` | SSH port. |
 | `auth` | `{ "type": "agent" }` | How to authenticate (below). |
 | `hostKeyFingerprint` | none | Pins the host key, e.g. `SHA256:...` as printed by `ssh-keygen -lf`. |
+| `shell` | `posix` | The shell the host runs commands in: `posix`, or `cmd` for Windows. |
 | `description` | none | Shown to the model by `ssh_list_hosts`. |
 
 Authentication methods:
@@ -65,6 +66,10 @@ Authentication methods:
 - `{ "type": "agent" }` uses your SSH agent (`SSH_AUTH_SOCK`, or the OpenSSH agent service on Windows).
 - `{ "type": "key", "path": "~/.ssh/id_ed25519", "passphraseEnv": "VAR" }` reads a private key file. `passphraseEnv` is optional and names an environment variable.
 - `{ "type": "password", "env": "VAR" }` reads the password from an environment variable.
+
+#### Windows hosts
+
+Windows hosts running the built-in OpenSSH server work with `"shell": "cmd"`, which is that server's default shell. Commands are then written for `cmd.exe`. File tools take paths in SFTP form, either relative to the user's home directory or absolute like `/C:/Users/name/file.txt`. A host whose default SSH shell was changed to PowerShell is not supported by the `cwd` option.
 
 ### 2. Trust each host key
 
@@ -127,7 +132,7 @@ npm run typecheck   # type-check src and test
 npm test            # build, then run all tests
 ```
 
-Tests start a real SSH server in-process (using `ssh2`) and drive the built MCP server over stdio with the official MCP client, so no external host is needed. The test server has no SFTP subsystem, so the three file tools are not covered by automated tests yet.
+Tests start a real SSH server in-process (using `ssh2`) and drive the built MCP server over stdio with the official MCP client, so no external host is needed. The test server has no SFTP subsystem, so the three file tools are not covered by automated tests yet; they have been checked by hand against a Windows OpenSSH host.
 
 See [CLAUDE.md](CLAUDE.md) for the code layout, [Docs/Changelog.md](Docs/Changelog.md) for changes, and [Docs/Conventions](Docs/Conventions) for versioning and workflow.
 

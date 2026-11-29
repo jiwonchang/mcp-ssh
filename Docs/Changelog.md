@@ -12,3 +12,4 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - Authentication by SSH agent, private key file or password, with secrets read only from the agent, key files or environment variables.
 - Host key verification against a pinned fingerprint or `known_hosts`.
 - Command output capped per stream, keeping the start and end.
+- Per-host `shell` setting (`posix` or `cmd`) so the `cwd` option of `ssh_exec` works on Windows hosts; `ssh_list_hosts` shows each host's shell.

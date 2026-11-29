@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from '../src/config.js';
 import { BoundedOutput } from '../src/output.js';
-import { shellQuote } from '../src/ssh/exec.js';
+import { shellQuote, withCwd } from '../src/ssh/exec.js';
 import { checkKnownHosts, fingerprint } from '../src/ssh/hostkey.js';
 
 describe('BoundedOutput', () => {
@@ -31,6 +31,20 @@ describe('shellQuote', () => {
   });
 });
 
+describe('withCwd', () => {
+  it('uses cd -- with single quotes for posix shells', () => {
+    expect(withCwd('ls', '/srv/my app', 'posix')).toBe(`cd -- '/srv/my app' && ls`);
+  });
+
+  it('uses cd /d with double quotes for cmd', () => {
+    expect(withCwd('dir', 'D:\\My Files', 'cmd')).toBe('cd /d "D:\\My Files" && dir');
+  });
+
+  it('rejects a cmd path that would break out of its quotes', () => {
+    expect(() => withCwd('dir', 'C:\\a" & del x & "', 'cmd')).toThrow(/double quotes/);
+  });
+});
+
 describe('parseConfig', () => {
   it('applies defaults', () => {
     const config = parseConfig('{"hosts":{"web1":{"host":"192.0.2.10","username":"deploy"}}}');
@@ -39,6 +53,7 @@ describe('parseConfig', () => {
       port: 22,
       username: 'deploy',
       auth: { type: 'agent' },
+      shell: 'posix',
     });
   });
 

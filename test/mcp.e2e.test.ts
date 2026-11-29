@@ -73,7 +73,7 @@ describe('the built server over stdio', () => {
 
   it('lists hosts without exposing credentials', async () => {
     const { text } = await callText('ssh_list_hosts', {});
-    expect(text).toBe(`box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected) - test server`);
+    expect(text).toBe(`box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell) - test server`);
     expect(text).not.toContain(TEST_PASSWORD);
   });
 

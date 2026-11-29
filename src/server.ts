@@ -55,7 +55,9 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
     'ssh_list_hosts',
     {
       title: 'List SSH hosts',
-      description: 'Lists the hosts this server can connect to. Other tools take one of these names.',
+      description:
+        'Lists the hosts this server can connect to and the shell each one runs commands in ' +
+        '(posix, or cmd for Windows). Other tools take one of these names.',
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -70,7 +72,7 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
             const entry = config.hosts[name]!;
             const state = pool.isConnected(name) ? 'connected' : 'not connected';
             const description = entry.description ? ` - ${entry.description}` : '';
-            return `${name}: ${entry.username}@${entry.host}:${entry.port} (${state})${description}`;
+            return `${name}: ${entry.username}@${entry.host}:${entry.port} (${state}, ${entry.shell} shell)${description}`;
           })
           .join('\n');
       }),
@@ -82,6 +84,7 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
       title: 'Run a remote command',
       description:
         'Runs a shell command on a host and returns its exit code, stdout and stderr. ' +
+        "Write the command for the host's shell as shown by ssh_list_hosts. " +
         'The command gets no stdin and no terminal, so it must be non-interactive. ' +
         'Each call starts a fresh shell: use cwd, or chain with &&, instead of relying on an earlier cd. ' +
         'Large output is truncated in the middle; narrow it with grep, head or tail.',
@@ -111,6 +114,7 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
         const client = await pool.get(args.host);
         const result = await exec(client, args.command, {
           cwd: args.cwd,
+          shell: config.hosts[args.host]?.shell,
           timeoutMs: args.timeoutSec * 1000,
           maxOutputBytes: args.maxOutputBytes,
         });

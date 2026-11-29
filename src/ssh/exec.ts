@@ -1,8 +1,11 @@
 import type { Client } from 'ssh2';
+import type { HostConfig } from '../config.js';
 import { BoundedOutput, type CapturedOutput } from '../output.js';
 
 export interface ExecOptions {
   cwd?: string;
+  /** Shell syntax used for the cwd prefix. Defaults to `posix`. */
+  shell?: HostConfig['shell'];
   timeoutMs: number;
   /** Cap applied to stdout and stderr separately. */
   maxOutputBytes: number;
@@ -25,8 +28,18 @@ export function shellQuote(value: string): string {
 /** How long to wait for the server to acknowledge a channel close after a timeout. */
 const CLOSE_GRACE_MS = 2_000;
 
+/** Prefixes a command with a change of directory in the host shell's own syntax. */
+export function withCwd(command: string, cwd: string, shell: HostConfig['shell']): string {
+  if (shell === 'cmd') {
+    // cmd.exe has no escape for a double quote inside a quoted path, and Windows paths cannot contain one.
+    if (/["\r\n]/.test(cwd)) throw new Error('cwd for a cmd host cannot contain double quotes or line breaks');
+    return `cd /d "${cwd}" && ${command}`;
+  }
+  return `cd -- ${shellQuote(cwd)} && ${command}`;
+}
+
 export function exec(client: Client, command: string, options: ExecOptions): Promise<ExecResult> {
-  const fullCommand = options.cwd ? `cd -- ${shellQuote(options.cwd)} && ${command}` : command;
+  const fullCommand = options.cwd ? withCwd(command, options.cwd, options.shell ?? 'posix') : command;
   const started = Date.now();
 
   return new Promise((resolve, reject) => {
