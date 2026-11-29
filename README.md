@@ -27,6 +27,9 @@ An agent with a shell can already run `ssh host "command"`. This server adds wha
 | `ssh_list_dir` | Lists a directory with type, size and modification time. |
 | `ssh_upload` | Copies a local file or directory tree to a host. Existing files are skipped unless `overwrite` is set. |
 | `ssh_download` | Copies a file or directory tree from a host to the local machine, with the same `overwrite` rule. |
+| `ssh_transfer_start` | Starts a large or long copy in the background and returns a transfer id. See [Background transfers](#background-transfers). |
+| `ssh_transfer_status` | Reports progress or the final result of a background transfer, or lists recent ones. |
+| `ssh_transfer_cancel` | Stops a background transfer. |
 
 ## Setup
 
@@ -125,20 +128,42 @@ Other clients (Claude Desktop and similar) take an entry like this in their MCP 
 }
 ```
 
+## Background transfers
+
+`ssh_upload` and `ssh_download` run inside one tool call and stop at the first failure, which suits small copies. For a copy that takes a long time or must finish unattended, `ssh_transfer_start` runs it in a separate process and returns at once.
+
+A background transfer:
+
+- **Outlives the tool call and the server.** The copy runs in its own process, so it carries on if the MCP client or this server exits.
+- **Reconnects.** When the connection drops it waits (5 seconds, doubling up to 2 minutes) and tries again until `maxHours` (default 12) has passed.
+- **Continues large files.** A file that was partly sent when the connection dropped is continued from the last acknowledged byte, not restarted.
+- **Does not let one file stop the rest.** A file that fails on a working connection is tried 3 times, then recorded, and everything else is still copied.
+- **Never leaves a partial file under a real name.** Each file is written as `<name>.mcp-ssh-part`, size-checked, and then moved into place.
+- **Can verify contents.** With `verify`, every copied file is read back and its SHA-256 checksum compared with the source before it is kept.
+- **Reports.** `ssh_transfer_status` shows progress and lists every file that could not be copied, with the reason. The same report is kept as JSON in `~/.mcp-ssh/jobs/` (or `MCP_SSH_STATE_DIR`).
+
+Without `overwrite`, a destination file of the same size as its source is skipped, and one of a different size is reported and left alone. Starting the same transfer again therefore copies only what is missing.
+
+Limits to know about:
+
+- A partly copied file is continued only within one transfer. If the worker process itself dies (for example the machine restarts), start the transfer again: finished files are skipped, and the files that were in progress are sent again from the beginning.
+- Neither machine is kept awake. A machine that goes to sleep pauses the transfer until it wakes; a host that stays asleep past `maxHours` ends it.
+- The worker is started detached, but a client that kills its whole process tree on exit could still stop it.
+
 ## Security model
 
 This server lets a model run commands on your machines. Treat it accordingly.
 
 - The model can run **any command the configured user can run**. There is no command filtering yet. Use a least-privilege account on each host.
 - Only hosts in the config file are reachable. The model cannot supply an address, user or credential.
-- `ssh_upload` and `ssh_download` read and write files on the machine running this server, with the permissions of the user running it. The model chooses the local path.
+- `ssh_upload`, `ssh_download` and `ssh_transfer_start` read and write files on the machine running this server, with the permissions of the user running it. The model chooses the local path.
 - Secrets are read from the SSH agent, key files or environment variables. The config schema rejects unknown fields, so a password cannot be stored in it by mistake.
 - Host keys are always verified. An unknown or changed key refuses the connection and tells the model to ask you.
-- Keep your MCP client's per-call approval on for `ssh_exec`, `ssh_write_file`, `ssh_upload` and `ssh_download` unless you fully trust the task.
+- Keep your MCP client's per-call approval on for `ssh_exec`, `ssh_write_file`, `ssh_upload`, `ssh_download` and `ssh_transfer_start` unless you fully trust the task.
 
 ## Roadmap
 
-- Background jobs: start, poll, tail and stop long-running commands that survive a disconnect.
+- Background commands: start, poll, tail and stop long-running commands that survive a disconnect. (Background file transfers exist.)
 - Interactive sessions (PTY) for prompts and REPLs.
 - Per-host policy: read-only mode, command allow and deny lists.
 - Audit log of every command and file change.
@@ -146,6 +171,15 @@ This server lets a model run commands on your machines. Treat it accordingly.
 - Line-based file reads and in-place string edits.
 - Reading hosts from `~/.ssh/config`.
 - Streamable HTTP transport for remote clients.
+
+### To revisit
+
+Open questions about background transfers, recorded so they are not lost:
+
+- **Resolving a failed file instead of only reporting it.** Today a file that fails 3 times is recorded and skipped. Work out what could be tried first, and who tries it. Candidates for the server: wait longer for a locked file, retry under the Windows long-path form, fall back to a single-stream copy. Candidates for the agent: read the failure from `ssh_transfer_status`, fix the cause on the host with `ssh_exec` (close the program holding the file, fix permissions, free disk space), then start the transfer again. A failure should be left in the report only when every applicable remedy has been tried.
+- **Keeping both machines awake for the length of a transfer.** The host should not need its power settings changed beforehand. Options to evaluate: hold a wake request on the host for as long as the transfer runs (`powercfg /requestsoverride` or a process calling `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux, `caffeinate` on macOS), released when the transfer ends or its connection is gone; and the same on the machine running the worker. Needs care that a crashed transfer cannot leave a machine awake for good.
+- **Whether a transfer should outlive the MCP client, and how to guarantee it.** Recommendation: yes. A copy meant to run unattended should not depend on a client window staying open. That is acceptable only within these bounds, which should all hold: the worker exits by itself when the copy ends; it stops at its time limit, which must also be enforced while it is actively copying (today it is checked only between rounds and while waiting to reconnect); it touches nothing but the source and destination it was given; and any session can see it with `ssh_transfer_status` and stop it with `ssh_transfer_cancel`. Still to do: confirm whether the worker survives a client that kills its whole process tree on exit (it survives the server exiting), and if it does not, start it through the operating system's scheduler (Task Scheduler, `systemd-run`, `launchd`) so it is fully independent. Open point on the time limit: a hard stop would also end a healthy copy that is simply long (one very large file on a slow link), so consider two separate limits, one for "no progress for this long" and a generous or optional one for total running time.
+- **Resuming automatically after the machine restarts.** Today a transfer whose worker died (shutdown, crash) stays stopped until someone starts it again. Evaluate an option set per transfer, off by default, that restarts it at sign-in. Bounds to keep: only transfers that asked for it; never one that was cancelled or that ended in failure; still subject to the transfer's time limit, counted from the original start; and it must cope with credentials that are not available at sign-in (an SSH agent that is not running yet, a password in an environment variable). Needs something registered with the operating system to run at sign-in, which must be removed when the transfer ends and documented as part of uninstalling. Related: continuing a partly copied file across worker runs, which today works only within one run.
 
 ## Development
 

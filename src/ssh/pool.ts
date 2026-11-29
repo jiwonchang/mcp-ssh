@@ -85,6 +85,14 @@ export class ConnectionPool {
     return this.get(name);
   }
 
+  /** Closes a host's connection without opening a new one. The next `get` connects afresh. */
+  drop(name: string): void {
+    const existing = this.connections.get(name);
+    if (!existing) return;
+    this.connections.delete(name);
+    existing.then((client) => client.destroy(), () => {});
+  }
+
   isConnected(name: string): boolean {
     return this.connections.has(name);
   }

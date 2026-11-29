@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,11 @@ describe('the built server over stdio', () => {
       }),
     );
 
-    const env: Record<string, string> = { MCP_SSH_CONFIG: configPath, BOX_PASSWORD: TEST_PASSWORD };
+    const env: Record<string, string> = {
+      MCP_SSH_CONFIG: configPath,
+      MCP_SSH_STATE_DIR: join(configDir, 'jobs'),
+      BOX_PASSWORD: TEST_PASSWORD,
+    };
     for (const [key, value] of Object.entries(process.env)) {
       if (value !== undefined && !(key in env)) env[key] = value;
     }
@@ -75,6 +79,9 @@ describe('the built server over stdio', () => {
       'ssh_list_hosts',
       'ssh_read_file',
       'ssh_reconnect',
+      'ssh_transfer_cancel',
+      'ssh_transfer_start',
+      'ssh_transfer_status',
       'ssh_upload',
       'ssh_write_file',
     ]);
@@ -96,6 +103,53 @@ describe('the built server over stdio', () => {
     const target = join(configDir, 'copy.txt');
     await callText('ssh_download', { host: 'box', remotePath: '/via-mcp.txt', localPath: target });
     expect(readFileSync(target, 'utf8')).toBe('sent through MCP\n');
+  });
+
+  it('runs a background transfer in its own process and reports on it', async () => {
+    const source = join(configDir, 'background');
+    mkdirSync(join(source, 'nested'), { recursive: true });
+    writeFileSync(join(source, 'one.txt'), 'first');
+    writeFileSync(join(source, 'nested', 'two.txt'), 'second');
+
+    const started = await callText('ssh_transfer_start', {
+      host: 'box',
+      direction: 'upload',
+      localPath: source,
+      remotePath: '/background',
+      verify: true,
+    });
+    expect(started.isError).toBe(false);
+    const id = /^started transfer (t-[a-z0-9]+-[0-9a-f]{6})$/m.exec(started.text)?.[1];
+    expect(id).toBeDefined();
+
+    let status = await callText('ssh_transfer_status', { id });
+    for (let waited = 0; waited < 15_000 && !status.text.includes(': completed'); waited += 200) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      status = await callText('ssh_transfer_status', { id });
+    }
+    expect(status.text).toContain(`transfer ${id}: completed`);
+    expect(status.text).toContain('files: 2 copied, 0 already there, 0 failed, of 2');
+    expect(readFileSync(join(sshServer.root, 'background', 'nested', 'two.txt'), 'utf8')).toBe('second');
+
+    const listed = await callText('ssh_transfer_status', {});
+    expect(listed.text).toContain(`${id}  completed  2/2 files`);
+
+    const cancelled = await callText('ssh_transfer_cancel', { id });
+    expect(cancelled.text).toContain('is not running');
+  }, 30_000);
+
+  it('refuses a transfer for an unknown host or a malformed id', async () => {
+    const unknown = await callText('ssh_transfer_start', {
+      host: 'nowhere',
+      direction: 'upload',
+      localPath: configDir,
+      remotePath: '/x',
+    });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toMatch(/unknown host/);
+
+    const bad = await callText('ssh_transfer_status', { id: '../../etc/passwd' });
+    expect(bad.isError).toBe(true);
   });
 
   it('rejects a relative local path', async () => {

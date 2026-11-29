@@ -31,6 +31,10 @@ export interface TestSshServer {
   fingerprint: string;
   /** Local directory that the server's SFTP subsystem serves as its root. */
   root: string;
+  /** Cuts every open connection, as a network failure would. */
+  dropConnections(): void;
+  /** Set by a test to watch, or interfere with, SFTP writes as they arrive. */
+  hooks: { onWrite?: (path: string, offset: number) => void };
   close(): Promise<void>;
 }
 
@@ -42,7 +46,8 @@ export interface TestSshServer {
  * is never answered at all, and anything else echoes the command and exits 0.
  *
  * SFTP requests are served from a temporary directory. A request for a path
- * containing `stall` is never answered, to imitate a host that stops responding.
+ * containing `stall` is never answered, to imitate a host that stops responding,
+ * and opening a path containing `deny` is refused.
  * Like a plain SFTP v3 server, it has no atomic-replace extension and its
  * rename refuses to overwrite.
  */
@@ -58,7 +63,13 @@ export async function startTestSshServer(): Promise<TestSshServer> {
 
   const root = mkdtempSync(join(tmpdir(), 'mcp-ssh-sftp-'));
 
+  const hooks: TestSshServer['hooks'] = {};
+  // The socket is destroyed, not closed politely, so the other side sees what a network failure looks like.
+  const clients = new Set<{ _sock?: { destroy(): void } }>();
+
   const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
+    clients.add(client as unknown as { _sock?: { destroy(): void } });
+    client.on('close', () => clients.delete(client as unknown as { _sock?: { destroy(): void } }));
     client.on('error', () => {});
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === TEST_USER && ctx.password === TEST_PASSWORD) ctx.accept();
@@ -80,7 +91,7 @@ export async function startTestSshServer(): Promise<TestSshServer> {
           }
           stream.end();
         });
-        session.on('sftp', (acceptSftp) => serveSftp(acceptSftp(), root));
+        session.on('sftp', (acceptSftp) => serveSftp(acceptSftp(), root, hooks));
       });
     });
   });
@@ -90,6 +101,10 @@ export async function startTestSshServer(): Promise<TestSshServer> {
     port: (server.address() as AddressInfo).port,
     fingerprint: fingerprint(parsed.getPublicSSH()),
     root,
+    hooks,
+    dropConnections: () => {
+      for (const client of clients) client._sock?.destroy();
+    },
     close: () =>
       new Promise((resolvePromise) =>
         server.close(() => {
@@ -109,7 +124,7 @@ interface OpenHandle {
 }
 
 /** A minimal SFTP v3 server over a local directory: enough for the client code under test. */
-function serveSftp(sftp: Sftp, root: string): void {
+function serveSftp(sftp: Sftp, root: string, hooks: TestSshServer['hooks']): void {
   const handles = new Map<number, OpenHandle>();
   let nextHandle = 0;
 
@@ -150,6 +165,7 @@ function serveSftp(sftp: Sftp, root: string): void {
   sftp.on('OPEN', (reqid, filename, flags) =>
     respond(reqid, filename, () => {
       const path = toLocal(filename);
+      if (filename.includes('deny')) return sftp.status(reqid, STATUS_CODE.PERMISSION_DENIED);
       sftp.handle(reqid, register({ fd: openSync(path, flagsToString(flags) ?? 'r'), path }));
     }),
   );
@@ -163,7 +179,9 @@ function serveSftp(sftp: Sftp, root: string): void {
   );
   sftp.on('WRITE', (reqid, handle, offset, data) =>
     respond(reqid, undefined, () => {
-      writeSync(lookup(handle)!.fd!, data, 0, data.length, offset);
+      const open = lookup(handle)!;
+      hooks.onWrite?.(open.path, offset);
+      writeSync(open.fd!, data, 0, data.length, offset);
       ok(reqid);
     }),
   );

@@ -17,6 +17,7 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - Per-host `shell` setting (`posix` or `cmd`) so the `cwd` option of `ssh_exec` works on Windows hosts; `ssh_list_hosts` shows each host's shell.
 - `ssh_reconnect` tool that closes a host's connection and opens a new one, so commands pick up a change in the host's environment such as a new `PATH`.
 - README notes for Windows hosts: why a changed `PATH` is not seen over SSH, how to restart `sshd` safely, and why Microsoft Store programs may not run.
+- Background transfers: `ssh_transfer_start`, `ssh_transfer_status` and `ssh_transfer_cancel`. A transfer runs in its own process, reconnects after a dropped connection and continues partly copied files, tries a failing file 3 times and still copies everything else, can verify SHA-256 checksums, and keeps a report of every file it could not copy.
 
 ### Security
 

@@ -16,7 +16,7 @@ export interface TransferSummary {
   skipped: number;
 }
 
-interface RemoteStats {
+export interface RemoteStats {
   mode: number;
   size: number;
   mtime: number;
@@ -31,8 +31,8 @@ export const transferSettings = {
 };
 
 const tempName = (path: string) => `${path}.mcp-ssh-${randomBytes(6).toString('hex')}.tmp`;
-const isDirectory = (mode: number) => (mode & 0o170000) === 0o040000;
-const isFile = (mode: number) => (mode & 0o170000) === 0o100000;
+export const isDirectory = (mode: number) => (mode & 0o170000) === 0o040000;
+export const isFile = (mode: number) => (mode & 0o170000) === 0o100000;
 
 /**
  * Runs file copies side by side, up to a limit. After the first failure no
@@ -87,7 +87,7 @@ class Parallel {
 }
 
 /** Lets a limited number of callers through at a time. Callers must not wait for another caller while inside. */
-function gate(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+export function gate(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
   let active = 0;
   const waiting: (() => void)[] = [];
   return async (work) => {
@@ -124,19 +124,19 @@ function ignoreUnlessStalled(error: unknown): undefined {
   return undefined;
 }
 
-function remoteStat(session: SFTPWrapper, path: string): Promise<RemoteStats | undefined> {
+export function remoteStat(session: SFTPWrapper, path: string): Promise<RemoteStats | undefined> {
   return call<RemoteStats>((done) => session.stat(path, done)).catch(ignoreUnlessStalled);
 }
 
 /** The directory containing a remote path, or undefined when the path has no parent to create. */
-function remoteParent(path: string): string | undefined {
+export function remoteParent(path: string): string | undefined {
   const trimmed = path.replace(/\/+$/, '');
   const slash = trimmed.lastIndexOf('/');
   return slash > 0 ? trimmed.slice(0, slash) : undefined;
 }
 
 /** Creates a remote directory and any missing parents, like `mkdir -p`. Returns true if it had to create it. */
-async function ensureRemoteDirectory(session: SFTPWrapper, path: string): Promise<boolean> {
+export async function ensureRemoteDirectory(session: SFTPWrapper, path: string): Promise<boolean> {
   const existing = await remoteStat(session, path);
   if (existing) {
     if (!isDirectory(existing.mode)) throw new Error(`${path} exists on the host and is not a directory`);
@@ -149,7 +149,7 @@ async function ensureRemoteDirectory(session: SFTPWrapper, path: string): Promis
 }
 
 /** Moves a finished temporary file over its target, replacing the target if present. */
-async function replaceRemote(session: SFTPWrapper, temp: string, path: string): Promise<void> {
+export async function replaceRemote(session: SFTPWrapper, temp: string, path: string): Promise<void> {
   try {
     await call((done) => session.ext_openssh_rename(temp, path, done));
   } catch (error) {

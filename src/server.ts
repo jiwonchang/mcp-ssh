@@ -3,7 +3,11 @@ import * as z from 'zod';
 import type { Config } from './config.js';
 import { exec, type ExecResult } from './ssh/exec.js';
 import type { ConnectionPool } from './ssh/pool.js';
+import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { newJobState, type JobState } from './jobs/engine.js';
+import { abandoned, isJobId, listStates, newJobId, readState, requestCancel, statePath, writeState } from './jobs/store.js';
 import { listDir, readFile, writeFile } from './ssh/sftp.js';
 import { download, upload, type TransferSummary } from './ssh/transfer.js';
 
@@ -276,5 +280,139 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
       }),
   );
 
+  const jobId = z.string().refine(isJobId, 'not a transfer id').describe('Id returned by ssh_transfer_start');
+
+  server.registerTool(
+    'ssh_transfer_start',
+    {
+      title: 'Start a background transfer',
+      description:
+        'Starts copying a file or directory tree in the background and returns at once with a transfer id. ' +
+        'Use this instead of ssh_upload or ssh_download for anything large or long: it runs in its own process, ' +
+        'reconnects and carries on after a dropped connection (continuing partly copied files), tries a failing ' +
+        'file several times, and still copies everything else when a file cannot be copied. ' +
+        'Check on it with ssh_transfer_status. Starting the same transfer again later copies only what is missing. ' +
+        'Without overwrite, a destination file of the same size is skipped and one of a different size is reported, not replaced.',
+      inputSchema: z.object({
+        host,
+        direction: z.enum(['upload', 'download']).describe('upload: this machine to the host. download: the host to this machine'),
+        localPath,
+        remotePath: z.string().min(1).describe('Path on the host'),
+        overwrite,
+        verify: z
+          .boolean()
+          .default(false)
+          .describe('Read every copied file back and compare checksums before keeping it. Roughly doubles the time for large files'),
+        maxHours: z.number().min(0.01).max(168).default(12).describe('Give up after this many hours'),
+      }),
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        if (!config.hosts[args.host]) await pool.get(args.host); // rejects with the list of configured hosts
+        const state = newJobState({ id: newJobId(), ...args });
+        writeState(state);
+        const worker = spawn(process.execPath, [fileURLToPath(new URL('./worker.js', import.meta.url)), state.spec.id], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        worker.unref();
+        // Give it a moment, so a transfer that cannot even connect is reported here and not discovered later.
+        let current = state;
+        for (let waited = 0; waited < 5_000 && (current.phase === 'starting' || current.phase === 'scanning'); waited += 200) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          current = readState(state.spec.id) ?? current;
+        }
+        return `started transfer ${state.spec.id}\n${describeJob(current)}`;
+      }),
+  );
+
+  server.registerTool(
+    'ssh_transfer_status',
+    {
+      title: 'Check background transfers',
+      description:
+        'Reports the progress or final result of a background transfer, including every file that could not be copied and why. ' +
+        'Without an id, lists recent transfers.',
+      inputSchema: z.object({ id: jobId.optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) =>
+      guarded(async () => {
+        if (args.id) {
+          const state = readState(args.id);
+          if (!state) throw new Error(`no transfer with id ${args.id}`);
+          return describeJob(state);
+        }
+        const states = listStates().slice(0, 20);
+        if (states.length === 0) return 'no transfers have been started';
+        return states.map(summarizeJob).join('\n');
+      }),
+  );
+
+  server.registerTool(
+    'ssh_transfer_cancel',
+    {
+      title: 'Cancel a background transfer',
+      description:
+        'Stops a background transfer. Files already copied stay; the file in progress is discarded. ' +
+        'The transfer can be started again later and will copy only what is missing.',
+      inputSchema: z.object({ id: jobId }),
+      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    (args) =>
+      guarded(async () => {
+        const state = readState(args.id);
+        if (!state) throw new Error(`no transfer with id ${args.id}`);
+        if (state.status !== 'running' || abandoned(state)) return `transfer ${args.id} is not running\n${describeJob(state)}`;
+        requestCancel(args.id);
+        return `asked transfer ${args.id} to stop; check ssh_transfer_status in a few seconds`;
+      }),
+  );
+
   return server;
+}
+
+const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
+
+function jobStatus(state: JobState): string {
+  if (abandoned(state)) return 'stopped unexpectedly (its process is gone; start it again to copy what is missing)';
+  if (state.status === 'running') return `running, ${state.phase}`;
+  return state.status.replaceAll('_', ' ');
+}
+
+function summarizeJob(state: JobState): string {
+  const { spec } = state;
+  const route = spec.direction === 'upload' ? `${spec.localPath} -> ${spec.host}:${spec.remotePath}` : `${spec.host}:${spec.remotePath} -> ${spec.localPath}`;
+  return `${spec.id}  ${jobStatus(state)}  ${state.filesCopied + state.filesSkipped}/${state.filesTotal} files  ${route}  (started ${state.startedAt})`;
+}
+
+function describeJob(state: JobState): string {
+  const { spec } = state;
+  const elapsedSec = Math.max(1, (Date.parse(state.finishedAt ?? state.updatedAt) - Date.parse(state.startedAt)) / 1000);
+  const lines = [
+    `transfer ${spec.id}: ${jobStatus(state)}`,
+    spec.direction === 'upload'
+      ? `upload ${spec.localPath} -> ${spec.host}:${spec.remotePath}`
+      : `download ${spec.host}:${spec.remotePath} -> ${spec.localPath}`,
+    `files: ${state.filesCopied} copied, ${state.filesSkipped} already there, ${state.filesFailed} failed, of ${state.filesTotal}`,
+    `data: ${megabytes(state.bytesDone)} of ${megabytes(state.bytesTotal)} accounted for, ${megabytes(state.bytesCopied)} copied` +
+      ` (${megabytes(state.bytesCopied / elapsedSec)}/s average over ${Math.round(elapsedSec)} s)`,
+  ];
+  if (state.otherSkipped) lines.push(`not copied by design: ${state.otherSkipped} link(s), special file(s) or leftover temporary file(s)`);
+  if (state.reconnects) lines.push(`reconnected ${state.reconnects} time(s)`);
+  if (state.retries) lines.push(`retried a failing file ${state.retries} time(s)`);
+  if (state.lastError) lines.push(`current problem: ${state.lastError}`);
+  if (state.message) lines.push(state.message);
+  if (state.failures.length > 0) {
+    lines.push('could not be copied:');
+    for (const failure of state.failures.slice(0, 50)) {
+      lines.push(`  ${failure.path}: ${failure.error} (${failure.attempts} attempt(s))`);
+    }
+    const more = state.failures.length - 50 + state.failuresOmitted;
+    if (more > 0) lines.push(`  ... and ${more} more`);
+  }
+  lines.push(`full report: ${statePath(spec.id)}`);
+  return lines.join('\n');
 }

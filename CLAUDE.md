@@ -20,7 +20,8 @@ There is no linter or formatter configured. Follow `.editorconfig` and the style
 - `src/output.ts` is the bounded output buffer.
 - `src/ssh/pool.ts` manages connections, authentication and host key policy.
 - `src/ssh/hostkey.ts` computes fingerprints and matches `known_hosts`.
-- `src/ssh/exec.ts` runs commands; `src/ssh/sftp.ts` does single-file operations; `src/ssh/transfer.ts` copies files and trees.
+- `src/ssh/exec.ts` runs commands; `src/ssh/sftp.ts` does single-file operations; `src/ssh/transfer.ts` copies files and trees inside one tool call.
+- `src/jobs/engine.ts` is the background transfer: it reconnects, continues partly copied files and isolates per-file failures. `src/jobs/store.ts` keeps each job's state as a JSON file. `src/worker.ts` is the separate process the server starts to run one job.
 - Tools reach a host through `pool.use(name, work)`, which drops the connection when the work throws a `StallError`.
 - `test/helpers/sshServer.ts` is an in-process SSH server, with an SFTP subsystem over a temporary directory, used by the integration and end-to-end tests.
 
@@ -30,6 +31,7 @@ There is no linter or formatter configured. Follow `.editorconfig` and the style
 - **Secrets never reach the model.** Tool input, tool output and error messages must not contain passwords, passphrases or key material. Config stays strict (`z.strictObject`) so secrets cannot be stored in it.
 - **Host key checking is not optional.** Do not add a way for a tool call to accept or skip a host key.
 - Tool failures are returned as `isError` results with a message the model can act on, not thrown.
+- A request made on a connection that has already closed is never answered. Background transfer work is therefore raced against `Link.lost` in `src/jobs/engine.ts`; keep that when adding steps.
 - **No tool call may wait forever.** Every request to a host goes through `call` or `callWithProgress` in `src/ssh/sftp.ts` (which time out), or through `exec` (which has its own timeout).
 - The MCP SDK is v2 (`@modelcontextprotocol/server`, not the v1 `@modelcontextprotocol/sdk`). Check its type definitions in `node_modules` before using an API from memory.
 - Imports use `.js` extensions (NodeNext) and `import type` for types (`verbatimModuleSyntax`).
