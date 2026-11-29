@@ -15,6 +15,8 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - `ssh_upload` and `ssh_download` tools that copy files and directory trees, including binary files, directly between the local machine and a host.
 - Stall protection: a file operation the host stops answering fails after 30 seconds (60 seconds without progress for a transfer), and the connection is dropped so the next call reconnects.
 - Per-host `shell` setting (`posix` or `cmd`) so the `cwd` option of `ssh_exec` works on Windows hosts; `ssh_list_hosts` shows each host's shell.
+- `ssh_reconnect` tool that closes a host's connection and opens a new one, so commands pick up a change in the host's environment such as a new `PATH`.
+- README notes for Windows hosts: why a changed `PATH` is not seen over SSH, how to restart `sshd` safely, and why Microsoft Store programs may not run.
 
 ### Security
 

@@ -59,6 +59,31 @@ describe('against an in-process SSH server', () => {
     expect(pool.isConnected('box')).toBe(true);
   });
 
+  it('replaces the connection on reconnect and closes the old one', async () => {
+    const before = await pool.get('box');
+    const closed = new Promise<void>((resolve) => before.once('close', () => resolve()));
+
+    const after = await pool.reconnect('box');
+    expect(after).not.toBe(before);
+    await closed;
+
+    // The old connection closing must not make the pool forget the new one.
+    expect(await pool.get('box')).toBe(after);
+    expect((await run('uptime')).stdout.text).toBe('ran: uptime\n');
+  });
+
+  it('connects on reconnect when no connection is open', async () => {
+    const fresh = new ConnectionPool(configFor(server.fingerprint), options);
+    expect(fresh.isConnected('box')).toBe(false);
+    await fresh.reconnect('box');
+    expect(fresh.isConnected('box')).toBe(true);
+    await fresh.closeAll();
+  });
+
+  it('names the configured hosts when asked to reconnect to an unknown one', async () => {
+    await expect(pool.reconnect('nope')).rejects.toThrow(/unknown host "nope"/);
+  });
+
   it('gives up on a command that outlives its timeout', async () => {
     const result = await run('hang', 200);
     expect(result.timedOut).toBe(true);
