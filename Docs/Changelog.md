@@ -19,3 +19,4 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 ### Fixed
 
 - The `ssh_exec` timeout now covers the whole call. Previously it started only once the host had accepted the command, so a host that never answered could hang the call.
+- `ssh_upload` and `ssh_download` now create missing parent folders of the destination. Previously an upload into a folder that did not exist failed with "No such file".

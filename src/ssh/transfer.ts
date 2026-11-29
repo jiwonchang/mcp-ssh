@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Client, SFTPWrapper } from 'ssh2';
 import { call, callWithProgress, sftp, StallError } from './sftp.js';
 
@@ -33,6 +33,25 @@ function ignoreUnlessStalled(error: unknown): undefined {
 
 function remoteStat(session: SFTPWrapper, path: string): Promise<RemoteStats | undefined> {
   return call<RemoteStats>((done) => session.stat(path, done)).catch(ignoreUnlessStalled);
+}
+
+/** The directory containing a remote path, or undefined when the path has no parent to create. */
+function remoteParent(path: string): string | undefined {
+  const trimmed = path.replace(/\/+$/, '');
+  const slash = trimmed.lastIndexOf('/');
+  return slash > 0 ? trimmed.slice(0, slash) : undefined;
+}
+
+/** Creates a remote directory and any missing parents, like `mkdir -p`. */
+async function ensureRemoteDirectory(session: SFTPWrapper, path: string): Promise<void> {
+  const existing = await remoteStat(session, path);
+  if (existing) {
+    if (!isDirectory(existing.mode)) throw new Error(`${path} exists on the host and is not a directory`);
+    return;
+  }
+  const parent = remoteParent(path);
+  if (parent) await ensureRemoteDirectory(session, parent);
+  await call((done) => session.mkdir(path, done));
 }
 
 /** Moves a finished temporary file over its target, replacing the target if present. */
@@ -83,9 +102,7 @@ export async function upload(
   };
 
   const sendDirectory = async (local: string, remote: string) => {
-    const existing = await remoteStat(session, remote);
-    if (!existing) await call((done) => session.mkdir(remote, done));
-    else if (!isDirectory(existing.mode)) throw new Error(`${remote} exists on the host and is not a directory`);
+    await ensureRemoteDirectory(session, remote);
 
     for (const entry of await readdir(local, { withFileTypes: true })) {
       const from = join(local, entry.name);
@@ -97,8 +114,13 @@ export async function upload(
   };
 
   const source = await stat(localPath);
-  if (source.isDirectory()) await sendDirectory(localPath, remotePath);
-  else await sendFile(localPath, remotePath, source.size);
+  if (source.isDirectory()) {
+    await sendDirectory(localPath, remotePath);
+  } else {
+    const parent = remoteParent(remotePath);
+    if (parent) await ensureRemoteDirectory(session, parent);
+    await sendFile(localPath, remotePath, source.size);
+  }
   return summary;
 }
 
@@ -147,6 +169,9 @@ export async function download(
 
   const source = await call<RemoteStats>((done) => session.stat(remotePath, done));
   if (isDirectory(source.mode)) await fetchDirectory(remotePath, localPath);
-  else await fetchFile(remotePath, localPath, source.size);
+  else {
+    await mkdir(dirname(localPath), { recursive: true });
+    await fetchFile(remotePath, localPath, source.size);
+  }
   return summary;
 }

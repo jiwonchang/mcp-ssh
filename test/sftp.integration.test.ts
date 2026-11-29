@@ -127,6 +127,24 @@ describe('SFTP against an in-process SSH server', () => {
     expect(readdirSync(remote('again')).sort()).toEqual(['one.txt', 'two.txt']);
   });
 
+  it('creates missing parent folders at the destination', async () => {
+    const tree = join(local, 'parents');
+    mkdirSync(tree);
+    writeFileSync(join(tree, 'in-tree.txt'), 'tree');
+    await upload(await box(), tree, '/made/for/tree', { overwrite: false });
+    expect(readFileSync(remote('made', 'for', 'tree', 'in-tree.txt'), 'utf8')).toBe('tree');
+
+    await upload(await box(), join(tree, 'in-tree.txt'), '/made/for/file/single.txt', { overwrite: false });
+    expect(readFileSync(remote('made', 'for', 'file', 'single.txt'), 'utf8')).toBe('tree');
+
+    const back = join(local, 'not', 'yet', 'there.txt');
+    await download(await box(), '/made/for/file/single.txt', back, { overwrite: false });
+    expect(readFileSync(back, 'utf8')).toBe('tree');
+
+    writeFileSync(remote('plain-file'), 'x');
+    await expect(upload(await box(), tree, '/plain-file/sub', { overwrite: false })).rejects.toThrow(/not a directory/);
+  });
+
   it('gives up on a request the host never answers and reconnects afterwards', async () => {
     timeouts.requestMs = 150;
     const stuck = await box();
