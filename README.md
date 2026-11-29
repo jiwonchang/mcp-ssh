@@ -60,7 +60,7 @@ Create `~/.mcp-ssh/hosts.json` (or point the `MCP_SSH_CONFIG` environment variab
 
 | Field | Default | Meaning |
 |---|---|---|
-| `host` | required | Hostname or IP address. |
+| `host` | required | Hostname or IP address, or a list of them for one machine (below). |
 | `username` | required | Login user. |
 | `port` | `22` | SSH port. |
 | `auth` | `{ "type": "agent" }` | How to authenticate (below). |
@@ -73,6 +73,21 @@ Authentication methods:
 - `{ "type": "agent" }` uses your SSH agent (`SSH_AUTH_SOCK`, or the OpenSSH agent service on Windows).
 - `{ "type": "key", "path": "~/.ssh/id_ed25519", "passphraseEnv": "VAR" }` reads a private key file. `passphraseEnv` is optional and names an environment variable.
 - `{ "type": "password", "env": "VAR" }` reads the password from an environment variable.
+
+#### Several addresses for one host
+
+`host` can be a list of up to 8 addresses for the same machine, tried in order:
+
+```json
+"host": ["laptop.local", "192.0.2.20"]
+```
+
+This suits a machine whose address can change, or one reached by a different address from another network. Put the address that follows the machine first (usually its name) and a fixed address after it.
+
+- The next address is tried only when no SSH server answers at the current one: the name does not resolve, the connection is refused, or it times out. Each address can take up to 20 seconds to give up.
+- Once a server answers, that address is final. If its host key is not trusted or it refuses the login, the connection fails and the remaining addresses are not tried.
+- Every address is held to the same host key check. Without `hostKeyFingerprint`, each address needs its own entry in `known_hosts`, so pinning the fingerprint is the simpler choice here.
+- `ssh_list_hosts` shows which address an open connection is using.
 
 #### Windows hosts
 

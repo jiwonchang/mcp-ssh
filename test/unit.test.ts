@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { parseConfig } from '../src/config.js';
+import { hostAddresses, parseConfig } from '../src/config.js';
 import { BoundedOutput } from '../src/output.js';
 import { shellQuote, withCwd } from '../src/ssh/exec.js';
 import { checkKnownHosts, fingerprint } from '../src/ssh/hostkey.js';
@@ -55,6 +55,18 @@ describe('parseConfig', () => {
       auth: { type: 'agent' },
       shell: 'posix',
     });
+  });
+
+  it('accepts a list of addresses for one host and keeps their order', () => {
+    const config = parseConfig('{"hosts":{"web1":{"host":["web1.example.com","192.0.2.10"],"username":"deploy"}}}');
+    expect(hostAddresses(config.hosts.web1!)).toEqual(['web1.example.com', '192.0.2.10']);
+    const single = parseConfig('{"hosts":{"web1":{"host":"192.0.2.10","username":"deploy"}}}');
+    expect(hostAddresses(single.hosts.web1!)).toEqual(['192.0.2.10']);
+  });
+
+  it('rejects an empty address list and an empty address', () => {
+    expect(() => parseConfig('{"hosts":{"web1":{"host":[],"username":"u"}}}')).toThrow(/invalid config/);
+    expect(() => parseConfig('{"hosts":{"web1":{"host":["h",""],"username":"u"}}}')).toThrow(/invalid config/);
   });
 
   it('rejects unknown fields, so a password cannot be put in the file', () => {

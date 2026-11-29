@@ -113,6 +113,71 @@ describe('against an in-process SSH server', () => {
     await expect(denied.get('box')).rejects.toThrow(/could not connect to "box"/);
   });
 
+  describe('with several addresses for one host', () => {
+    // Nothing listens on these loopback addresses, so connecting to them is refused.
+    const dead = '127.0.0.2';
+    const alsoDead = '127.0.0.3';
+    const live = '127.0.0.1';
+
+    const poolFor = (addresses: string[], fingerprint = server.fingerprint, poolOptions = options) => {
+      const config = configFor(fingerprint);
+      config.hosts.box!.host = addresses;
+      return new ConnectionPool(config, poolOptions);
+    };
+
+    it('uses the next address when the first does not answer', async () => {
+      const fallback = poolFor([dead, live]);
+      const result = await exec(await fallback.get('box'), 'uptime', { timeoutMs: 5_000, maxOutputBytes: 1024 });
+      expect(result.stdout.text).toBe('ran: uptime\n');
+      expect(fallback.connectedAddress('box')).toBe(live);
+      await fallback.closeAll();
+      expect(fallback.connectedAddress('box')).toBeUndefined();
+    }, 20_000);
+
+    it('uses the first address when it answers', async () => {
+      const first = poolFor([live, dead]);
+      await first.get('box');
+      expect(first.connectedAddress('box')).toBe(live);
+      await first.closeAll();
+    });
+
+    it('lists every address and its failure when none answers', async () => {
+      const none = poolFor([dead, alsoDead]);
+      const error = await none.get('box').then(
+        () => undefined,
+        (reason: Error) => reason,
+      );
+      expect(error?.message).toMatch(/^could not connect to "box": no address answered: /);
+      expect(error?.message).toContain(`${dead} (`);
+      expect(error?.message).toContain(`${alsoDead} (`);
+      expect(none.isConnected('box')).toBe(false);
+    }, 30_000);
+
+    it('does not move on from an address whose host key is not trusted', async () => {
+      const wrong = `SHA256:${'A'.repeat(43)}`;
+      const error = await poolFor([live, dead], wrong)
+        .get('box')
+        .then(
+          () => undefined,
+          (reason: Error) => reason,
+        );
+      expect(error?.message).toMatch(/host key for "box" \(at 127\.0\.0\.1\) does not match the pinned/);
+      expect(error?.message).not.toContain(dead);
+    });
+
+    it('does not move on from an address that refuses the login', async () => {
+      const badEnv = { ...options, env: { TEST_PASSWORD: 'wrong' } };
+      const error = await poolFor([live, dead], server.fingerprint, badEnv)
+        .get('box')
+        .then(
+          () => undefined,
+          (reason: Error) => reason,
+        );
+      expect(error?.message).toMatch(/^could not connect to "box" \(at 127\.0\.0\.1\): /);
+      expect(error?.message).not.toContain(dead);
+    });
+  });
+
   it('names the configured hosts when asked for an unknown one', async () => {
     await expect(pool.get('nope')).rejects.toThrow(/unknown host "nope". Configured hosts: box/);
   });

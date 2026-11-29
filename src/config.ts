@@ -19,7 +19,8 @@ const authSchema = z.discriminatedUnion('type', [
 ]);
 
 const hostSchema = z.strictObject({
-  host: z.string().min(1),
+  /** One address, or several for the same machine, tried in order until one is reachable. */
+  host: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(8)]),
   port: z.number().int().min(1).max(65535).default(22),
   username: z.string().min(1),
   auth: authSchema.default({ type: 'agent' }),
@@ -42,6 +43,11 @@ const configSchema = z.strictObject({
 
 export type HostConfig = z.infer<typeof hostSchema>;
 export type Config = z.infer<typeof configSchema>;
+
+/** The addresses to try for a host, in order. */
+export function hostAddresses(host: HostConfig): string[] {
+  return typeof host.host === 'string' ? [host.host] : host.host;
+}
 
 export function defaultConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.MCP_SSH_CONFIG ?? join(homedir(), '.mcp-ssh', 'hosts.json');
