@@ -3,7 +3,9 @@ import * as z from 'zod';
 import type { Config } from './config.js';
 import { exec, type ExecResult } from './ssh/exec.js';
 import type { ConnectionPool } from './ssh/pool.js';
+import { isAbsolute } from 'node:path';
 import { listDir, readFile, writeFile } from './ssh/sftp.js';
+import { download, upload, type TransferSummary } from './ssh/transfer.js';
 
 export interface ServerOptions {
   version: string;
@@ -111,13 +113,14 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
     },
     (args) =>
       guarded(async () => {
-        const client = await pool.get(args.host);
-        const result = await exec(client, args.command, {
-          cwd: args.cwd,
-          shell: config.hosts[args.host]?.shell,
-          timeoutMs: args.timeoutSec * 1000,
-          maxOutputBytes: args.maxOutputBytes,
-        });
+        const result = await pool.use(args.host, (client) =>
+          exec(client, args.command, {
+            cwd: args.cwd,
+            shell: config.hosts[args.host]?.shell,
+            timeoutMs: args.timeoutSec * 1000,
+            maxOutputBytes: args.maxOutputBytes,
+          }),
+        );
         return formatExec(result);
       }),
   );
@@ -139,8 +142,7 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
     },
     (args) =>
       guarded(async () => {
-        const client = await pool.get(args.host);
-        const slice = await readFile(client, args.path, args.offset, args.maxBytes);
+        const slice = await pool.use(args.host, (client) => readFile(client, args.path, args.offset, args.maxBytes));
         const end = slice.offset + slice.content.length;
         const more = end < slice.totalBytes ? `; continue with offset ${end}` : '';
         return `[bytes ${slice.offset}-${end} of ${slice.totalBytes}${more}]\n${slice.content.toString('utf8')}`;
@@ -163,8 +165,7 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
     },
     (args) =>
       guarded(async () => {
-        const client = await pool.get(args.host);
-        await writeFile(client, args.path, args.content);
+        await pool.use(args.host, (client) => writeFile(client, args.path, args.content));
         return `wrote ${Buffer.byteLength(args.content)} bytes to ${args.path}`;
       }),
   );
@@ -182,12 +183,73 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
     },
     (args) =>
       guarded(async () => {
-        const client = await pool.get(args.host);
-        const entries = await listDir(client, args.path);
+        const entries = await pool.use(args.host, (client) => listDir(client, args.path));
         if (entries.length === 0) return '(empty directory)';
         return entries
           .map((entry) => `${entry.type.padEnd(9)} ${String(entry.size).padStart(12)}  ${entry.modified}  ${entry.name}`)
           .join('\n');
+      }),
+  );
+
+  const localPath = z
+    .string()
+    .refine(isAbsolute, 'must be an absolute path')
+    .describe('Absolute path on the machine running this server');
+  const overwrite = z
+    .boolean()
+    .default(false)
+    .describe('Replace files that already exist at the destination; otherwise they are skipped');
+  const summarize = (verb: string, summary: TransferSummary) =>
+    `${verb} ${summary.files} file(s), ${summary.bytes} bytes` +
+    (summary.skipped ? `; skipped ${summary.skipped} (already present, or not a regular file)` : '');
+
+  server.registerTool(
+    'ssh_upload',
+    {
+      title: 'Upload files to a host',
+      description:
+        'Copies a file or a whole directory tree from the machine running this server to a host, over SFTP. ' +
+        'Works for binary files and large trees; the content does not pass through the conversation. ' +
+        'For a directory, remotePath becomes the copy of that directory. The parent of remotePath must exist.',
+      inputSchema: z.object({
+        host,
+        localPath,
+        remotePath: z.string().min(1).describe('Destination path on the host'),
+        overwrite,
+      }),
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const summary = await pool.use(args.host, (client) =>
+          upload(client, args.localPath, args.remotePath, { overwrite: args.overwrite }),
+        );
+        return summarize('uploaded', summary);
+      }),
+  );
+
+  server.registerTool(
+    'ssh_download',
+    {
+      title: 'Download files from a host',
+      description:
+        'Copies a file or a whole directory tree from a host to the machine running this server, over SFTP. ' +
+        'Works for binary files and large trees; the content does not pass through the conversation. ' +
+        'For a directory, localPath becomes the copy of that directory.',
+      inputSchema: z.object({
+        host,
+        remotePath: z.string().min(1).describe('Source path on the host'),
+        localPath,
+        overwrite,
+      }),
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const summary = await pool.use(args.host, (client) =>
+          download(client, args.remotePath, args.localPath, { overwrite: args.overwrite }),
+        );
+        return summarize('downloaded', summary);
       }),
   );
 

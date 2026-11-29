@@ -12,4 +12,10 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - Authentication by SSH agent, private key file or password, with secrets read only from the agent, key files or environment variables.
 - Host key verification against a pinned fingerprint or `known_hosts`.
 - Command output capped per stream, keeping the start and end.
+- `ssh_upload` and `ssh_download` tools that copy files and directory trees, including binary files, directly between the local machine and a host.
+- Stall protection: a file operation the host stops answering fails after 30 seconds (60 seconds without progress for a transfer), and the connection is dropped so the next call reconnects.
 - Per-host `shell` setting (`posix` or `cmd`) so the `cwd` option of `ssh_exec` works on Windows hosts; `ssh_list_hosts` shows each host's shell.
+
+### Fixed
+
+- The `ssh_exec` timeout now covers the whole call. Previously it started only once the host had accepted the command, so a host that never answered could hang the call.

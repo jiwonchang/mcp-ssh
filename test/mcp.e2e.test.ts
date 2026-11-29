@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,21 +60,47 @@ describe('the built server over stdio', () => {
     return { text: first?.type === 'text' ? first.text : '', isError: result.isError === true };
   };
 
-  it('advertises its tools', async () => {
-    const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual([
-      'ssh_exec',
-      'ssh_list_dir',
-      'ssh_list_hosts',
-      'ssh_read_file',
-      'ssh_write_file',
-    ]);
-  });
-
   it('lists hosts without exposing credentials', async () => {
     const { text } = await callText('ssh_list_hosts', {});
     expect(text).toBe(`box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell) - test server`);
     expect(text).not.toContain(TEST_PASSWORD);
+  });
+
+  it('advertises its tools', async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'ssh_download',
+      'ssh_exec',
+      'ssh_list_dir',
+      'ssh_list_hosts',
+      'ssh_read_file',
+      'ssh_upload',
+      'ssh_write_file',
+    ]);
+  });
+
+  it('transfers a file through the upload, read and download tools', async () => {
+    const source = join(configDir, 'source.txt');
+    writeFileSync(source, 'sent through MCP\n');
+
+    const uploaded = await callText('ssh_upload', { host: 'box', localPath: source, remotePath: '/via-mcp.txt' });
+    expect(uploaded).toEqual({ text: 'uploaded 1 file(s), 17 bytes', isError: false });
+
+    const read = await callText('ssh_read_file', { host: 'box', path: '/via-mcp.txt' });
+    expect(read.text).toBe('[bytes 0-17 of 17]\nsent through MCP\n');
+
+    const again = await callText('ssh_upload', { host: 'box', localPath: source, remotePath: '/via-mcp.txt' });
+    expect(again.text).toBe('uploaded 0 file(s), 0 bytes; skipped 1 (already present, or not a regular file)');
+
+    const target = join(configDir, 'copy.txt');
+    await callText('ssh_download', { host: 'box', remotePath: '/via-mcp.txt', localPath: target });
+    expect(readFileSync(target, 'utf8')).toBe('sent through MCP\n');
+  });
+
+  it('rejects a relative local path', async () => {
+    const result = await callText('ssh_upload', { host: 'box', localPath: 'relative.txt', remotePath: '/x' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/absolute path/);
   });
 
   it('runs a command end to end', async () => {

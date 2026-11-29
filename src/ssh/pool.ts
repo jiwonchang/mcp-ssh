@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Client, type ConnectConfig } from 'ssh2';
 import { expandHome, type Config, type HostConfig } from '../config.js';
 import { checkKnownHosts, fingerprint } from './hostkey.js';
+import { StallError } from './sftp.js';
 
 export interface PoolOptions {
   env?: NodeJS.ProcessEnv;
@@ -47,6 +48,26 @@ export class ConnectionPool {
     };
     connection.then((client) => client.once('close', forget), forget);
     return connection;
+  }
+
+  /**
+   * Runs work on a host's connection. If the work stalls, the connection is
+   * dropped at once, so the next call opens a fresh one instead of queueing
+   * behind a request that will never be answered.
+   */
+  async use<T>(name: string, work: (client: Client) => Promise<T>): Promise<T> {
+    const connection = this.get(name);
+    const client = await connection;
+    try {
+      return await work(client);
+    } catch (error) {
+      if (error instanceof StallError) {
+        if (this.connections.get(name) === connection) this.connections.delete(name);
+        client.destroy();
+        error.message += '; the connection was dropped and the next call will reconnect';
+      }
+      throw error;
+    }
   }
 
   isConnected(name: string): boolean {

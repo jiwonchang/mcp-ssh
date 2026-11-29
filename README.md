@@ -10,7 +10,8 @@ An agent with a shell can already run `ssh host "command"`. This server adds wha
 - **Bounded output.** Command output is capped, keeping the start and end and dropping the middle, so a large log cannot flood the model's context.
 - **Credential isolation.** The model refers to hosts by name. Keys, passwords and passphrases never appear in tool input or output, and cannot be placed in the config file.
 - **Strict host key checking.** A host must match a pinned fingerprint or your `known_hosts`. The model has no way to accept a new key.
-- **File operations over SFTP.** Reading and writing files does not depend on shell quoting, and writes are atomic.
+- **File operations over SFTP.** Reading and writing files does not depend on shell quoting, and writes are atomic. Whole directory trees and binary files transfer directly, without passing through the model.
+- **No call hangs forever.** Commands have a timeout that covers the whole call, and a file operation the host stops answering is abandoned, the connection dropped, and the next call reconnects.
 
 > **Status: early development (`0.1.0-dev`).** The tools below work and are tested. See [Roadmap](#roadmap) for what is not built yet.
 
@@ -23,6 +24,8 @@ An agent with a shell can already run `ssh host "command"`. This server adds wha
 | `ssh_read_file` | Reads a file, or a byte range of one. |
 | `ssh_write_file` | Creates or replaces a file atomically, keeping an existing file's permissions. |
 | `ssh_list_dir` | Lists a directory with type, size and modification time. |
+| `ssh_upload` | Copies a local file or directory tree to a host. Existing files are skipped unless `overwrite` is set. |
+| `ssh_download` | Copies a file or directory tree from a host to the local machine, with the same `overwrite` rule. |
 
 ## Setup
 
@@ -110,9 +113,10 @@ This server lets a model run commands on your machines. Treat it accordingly.
 
 - The model can run **any command the configured user can run**. There is no command filtering yet. Use a least-privilege account on each host.
 - Only hosts in the config file are reachable. The model cannot supply an address, user or credential.
+- `ssh_upload` and `ssh_download` read and write files on the machine running this server, with the permissions of the user running it. The model chooses the local path.
 - Secrets are read from the SSH agent, key files or environment variables. The config schema rejects unknown fields, so a password cannot be stored in it by mistake.
 - Host keys are always verified. An unknown or changed key refuses the connection and tells the model to ask you.
-- Keep your MCP client's per-call approval on for `ssh_exec` and `ssh_write_file` unless you fully trust the task.
+- Keep your MCP client's per-call approval on for `ssh_exec`, `ssh_write_file`, `ssh_upload` and `ssh_download` unless you fully trust the task.
 
 ## Roadmap
 
@@ -132,7 +136,7 @@ npm run typecheck   # type-check src and test
 npm test            # build, then run all tests
 ```
 
-Tests start a real SSH server in-process (using `ssh2`) and drive the built MCP server over stdio with the official MCP client, so no external host is needed. The test server has no SFTP subsystem, so the three file tools are not covered by automated tests yet; they have been checked by hand against a Windows OpenSSH host.
+Tests start a real SSH server in-process (using `ssh2`), with an SFTP subsystem served from a temporary directory, and drive the built MCP server over stdio with the official MCP client. No external host is needed.
 
 See [CLAUDE.md](CLAUDE.md) for the code layout, [Docs/Changelog.md](Docs/Changelog.md) for changes, and [Docs/Conventions](Docs/Conventions) for versioning and workflow.
 

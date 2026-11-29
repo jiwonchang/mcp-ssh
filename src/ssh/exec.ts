@@ -1,4 +1,4 @@
-import type { Client } from 'ssh2';
+import type { Client, ClientChannel } from 'ssh2';
 import type { HostConfig } from '../config.js';
 import { BoundedOutput, type CapturedOutput } from '../output.js';
 
@@ -43,37 +43,50 @@ export function exec(client: Client, command: string, options: ExecOptions): Pro
   const started = Date.now();
 
   return new Promise((resolve, reject) => {
+    const stdout = new BoundedOutput(options.maxOutputBytes);
+    const stderr = new BoundedOutput(options.maxOutputBytes);
+    let channel: ClientChannel | undefined;
+    let exitCode: number | null = null;
+    let signal: string | null = null;
+    let timedOut = false;
+    let settled = false;
+    let graceTimer: NodeJS.Timeout | undefined;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(graceTimer);
+      resolve({
+        exitCode,
+        signal,
+        stdout: stdout.result(),
+        stderr: stderr.result(),
+        timedOut,
+        durationMs: Date.now() - started,
+      });
+    };
+
+    // Armed before the channel opens, so a host that never answers the request cannot hang the call.
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (!channel) return finish();
+      channel.close();
+      graceTimer = setTimeout(finish, CLOSE_GRACE_MS);
+    }, options.timeoutMs);
+
     client.exec(fullCommand, (error, stream) => {
-      if (error) return reject(error);
-
-      const stdout = new BoundedOutput(options.maxOutputBytes);
-      const stderr = new BoundedOutput(options.maxOutputBytes);
-      let exitCode: number | null = null;
-      let signal: string | null = null;
-      let timedOut = false;
-      let settled = false;
-      let graceTimer: NodeJS.Timeout | undefined;
-
-      const finish = () => {
-        if (settled) return;
+      if (settled) {
+        // The call already timed out; do not leave the late channel open.
+        if (!error) stream.close();
+        return;
+      }
+      if (error) {
         settled = true;
         clearTimeout(timer);
-        clearTimeout(graceTimer);
-        resolve({
-          exitCode,
-          signal,
-          stdout: stdout.result(),
-          stderr: stderr.result(),
-          timedOut,
-          durationMs: Date.now() - started,
-        });
-      };
-
-      const timer = setTimeout(() => {
-        timedOut = true;
-        stream.close();
-        graceTimer = setTimeout(finish, CLOSE_GRACE_MS);
-      }, options.timeoutMs);
+        return reject(error);
+      }
+      channel = stream;
 
       stream.on('data', (chunk: Buffer) => stdout.push(chunk));
       stream.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));

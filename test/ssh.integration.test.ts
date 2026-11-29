@@ -65,6 +65,12 @@ describe('against an in-process SSH server', () => {
     expect(result.exitCode).toBeNull();
   });
 
+  it('times out when the host never answers the request to run a command', async () => {
+    const result = await run('noreply', 200);
+    expect(result.timedOut).toBe(true);
+    expect(result.durationMs).toBeLessThan(2_000);
+  });
+
   it('refuses a host whose key does not match the pinned fingerprint', async () => {
     const wrong = `SHA256:${'A'.repeat(43)}`;
     const strict = new ConnectionPool(configFor(wrong), options);
