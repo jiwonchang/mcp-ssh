@@ -1,0 +1,191 @@
+import { McpServer } from '@modelcontextprotocol/server';
+import * as z from 'zod';
+import type { Config } from './config.js';
+import { exec, type ExecResult } from './ssh/exec.js';
+import type { ConnectionPool } from './ssh/pool.js';
+import { listDir, readFile, writeFile } from './ssh/sftp.js';
+
+export interface ServerOptions {
+  version: string;
+  /** Where the host registry was loaded from, shown when no hosts are configured. */
+  configPath: string;
+}
+
+const DEFAULT_TIMEOUT_SEC = 60;
+const MAX_TIMEOUT_SEC = 600;
+const DEFAULT_OUTPUT_BYTES = 32 * 1024;
+const MAX_OUTPUT_BYTES = 256 * 1024;
+const DEFAULT_READ_BYTES = 64 * 1024;
+const MAX_READ_BYTES = 512 * 1024;
+
+function text(value: string) {
+  return { content: [{ type: 'text' as const, text: value }] };
+}
+
+/** Runs a tool body and reports any failure to the model instead of failing the request. */
+async function guarded(run: () => Promise<string>) {
+  try {
+    return text(await run());
+  } catch (error) {
+    return { ...text(error instanceof Error ? error.message : String(error)), isError: true };
+  }
+}
+
+function formatExec(result: ExecResult): string {
+  const status = result.timedOut
+    ? 'timed out (the channel was closed; the remote process may still be running)'
+    : result.signal
+      ? `killed by signal ${result.signal}`
+      : `exit code ${result.exitCode}`;
+  const lines = [`${status} after ${result.durationMs} ms`];
+  for (const [label, output] of [['stdout', result.stdout], ['stderr', result.stderr]] as const) {
+    if (output.totalBytes === 0) continue;
+    const note = output.truncated ? ` (truncated, ${output.totalBytes} bytes total)` : '';
+    lines.push(`--- ${label}${note} ---`, output.text.replace(/\n$/, ''));
+  }
+  return lines.join('\n');
+}
+
+const host = z.string().describe('Name of a configured host, as returned by ssh_list_hosts');
+
+export function createServer(config: Config, pool: ConnectionPool, options: ServerOptions): McpServer {
+  const server = new McpServer({ name: 'mcp-ssh', version: options.version });
+
+  server.registerTool(
+    'ssh_list_hosts',
+    {
+      title: 'List SSH hosts',
+      description: 'Lists the hosts this server can connect to. Other tools take one of these names.',
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    () =>
+      guarded(async () => {
+        const names = Object.keys(config.hosts);
+        if (names.length === 0) {
+          return `No hosts are configured. The user needs to add hosts to ${options.configPath}.`;
+        }
+        return names
+          .map((name) => {
+            const entry = config.hosts[name]!;
+            const state = pool.isConnected(name) ? 'connected' : 'not connected';
+            const description = entry.description ? ` - ${entry.description}` : '';
+            return `${name}: ${entry.username}@${entry.host}:${entry.port} (${state})${description}`;
+          })
+          .join('\n');
+      }),
+  );
+
+  server.registerTool(
+    'ssh_exec',
+    {
+      title: 'Run a remote command',
+      description:
+        'Runs a shell command on a host and returns its exit code, stdout and stderr. ' +
+        'The command gets no stdin and no terminal, so it must be non-interactive. ' +
+        'Each call starts a fresh shell: use cwd, or chain with &&, instead of relying on an earlier cd. ' +
+        'Large output is truncated in the middle; narrow it with grep, head or tail.',
+      inputSchema: z.object({
+        host,
+        command: z.string().min(1).describe('Shell command line to run'),
+        cwd: z.string().optional().describe('Directory to run the command in'),
+        timeoutSec: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TIMEOUT_SEC)
+          .default(DEFAULT_TIMEOUT_SEC)
+          .describe('Seconds to wait before giving up'),
+        maxOutputBytes: z
+          .number()
+          .int()
+          .min(1024)
+          .max(MAX_OUTPUT_BYTES)
+          .default(DEFAULT_OUTPUT_BYTES)
+          .describe('Cap for stdout and for stderr, each'),
+      }),
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const client = await pool.get(args.host);
+        const result = await exec(client, args.command, {
+          cwd: args.cwd,
+          timeoutMs: args.timeoutSec * 1000,
+          maxOutputBytes: args.maxOutputBytes,
+        });
+        return formatExec(result);
+      }),
+  );
+
+  server.registerTool(
+    'ssh_read_file',
+    {
+      title: 'Read a remote file',
+      description:
+        'Reads a text file from a host over SFTP. Returns at most maxBytes starting at byte offset; ' +
+        'the first line of the result says how much of the file was returned.',
+      inputSchema: z.object({
+        host,
+        path: z.string().min(1).describe('Absolute path, or one relative to the login directory'),
+        offset: z.number().int().min(0).default(0).describe('Byte offset to start reading at'),
+        maxBytes: z.number().int().min(1).max(MAX_READ_BYTES).default(DEFAULT_READ_BYTES),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const client = await pool.get(args.host);
+        const slice = await readFile(client, args.path, args.offset, args.maxBytes);
+        const end = slice.offset + slice.content.length;
+        const more = end < slice.totalBytes ? `; continue with offset ${end}` : '';
+        return `[bytes ${slice.offset}-${end} of ${slice.totalBytes}${more}]\n${slice.content.toString('utf8')}`;
+      }),
+  );
+
+  server.registerTool(
+    'ssh_write_file',
+    {
+      title: 'Write a remote file',
+      description:
+        'Creates or replaces a text file on a host over SFTP. The whole file is replaced with content. ' +
+        'An existing file keeps its permission bits. The parent directory must exist.',
+      inputSchema: z.object({
+        host,
+        path: z.string().min(1).describe('Absolute path, or one relative to the login directory'),
+        content: z.string().describe('Full new contents of the file'),
+      }),
+      annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const client = await pool.get(args.host);
+        await writeFile(client, args.path, args.content);
+        return `wrote ${Buffer.byteLength(args.content)} bytes to ${args.path}`;
+      }),
+  );
+
+  server.registerTool(
+    'ssh_list_dir',
+    {
+      title: 'List a remote directory',
+      description: 'Lists the entries of a directory on a host over SFTP, with type, size and modification time.',
+      inputSchema: z.object({
+        host,
+        path: z.string().min(1).describe('Absolute path, or one relative to the login directory'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    (args) =>
+      guarded(async () => {
+        const client = await pool.get(args.host);
+        const entries = await listDir(client, args.path);
+        if (entries.length === 0) return '(empty directory)';
+        return entries
+          .map((entry) => `${entry.type.padEnd(9)} ${String(entry.size).padStart(12)}  ${entry.modified}  ${entry.name}`)
+          .join('\n');
+      }),
+  );
+
+  return server;
+}

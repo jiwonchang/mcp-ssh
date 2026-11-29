@@ -1,0 +1,21 @@
+{
+  "hosts": {
+    "web1": {
+      "host": "192.0.2.10",
+      "username": "deploy",
+      "description": "Production web server"
+    },
+    "db1": {
+      "host": "db1.example.com",
+      "port": 2222,
+      "username": "admin",
+      "auth": { "type": "key", "path": "~/.ssh/id_ed25519", "passphraseEnv": "DB1_KEY_PASSPHRASE" },
+      "hostKeyFingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "lab": {
+      "host": "10.0.0.5",
+      "username": "pi",
+      "auth": { "type": "password", "env": "LAB_PASSWORD" }
+    }
+  }
+}

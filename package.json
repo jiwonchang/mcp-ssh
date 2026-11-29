@@ -1,0 +1,47 @@
+{
+  "name": "mcp-ssh",
+  "version": "0.1.0-dev.1",
+  "description": "MCP server that gives AI agents safe, efficient SSH access to remote hosts: pooled connections, bounded command output and SFTP file operations.",
+  "license": "MIT",
+  "author": "jiwonchang",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jiwonchang/mcp-ssh.git"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ssh",
+    "sftp",
+    "ai-agents"
+  ],
+  "type": "module",
+  "bin": {
+    "mcp-ssh": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
+    "test": "vitest run",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "ssh2": "^1.17.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^26.6.11",
+    "@types/ssh2": "^1.15.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

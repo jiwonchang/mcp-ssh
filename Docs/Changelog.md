@@ -1,0 +1,14 @@
+# Changelog
+
+User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versioning.md).
+
+## Unreleased
+
+### Added
+
+- MCP server over stdio with a named host registry loaded from `~/.mcp-ssh/hosts.json` or `MCP_SSH_CONFIG`.
+- `ssh_list_hosts`, `ssh_exec`, `ssh_read_file`, `ssh_write_file` and `ssh_list_dir` tools.
+- Pooled SSH connections with keepalive and reconnect on next use.
+- Authentication by SSH agent, private key file or password, with secrets read only from the agent, key files or environment variables.
+- Host key verification against a pinned fingerprint or `known_hosts`.
+- Command output capped per stream, keeping the start and end.
