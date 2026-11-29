@@ -1,5 +1,5 @@
 {
-  "name": "mcp-ssh",
+  "name": "@jiwonchang/mcp-ssh",
   "version": "0.1.0-dev.1",
   "description": "MCP server that gives AI agents safe, efficient SSH access to remote hosts: pooled connections, bounded command output and SFTP file operations.",
   "license": "MIT",
@@ -22,8 +22,11 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -32,7 +35,8 @@
     "test": "vitest run",
     "start": "node dist/index.js",
     "check:private": "node scripts/check-private.mjs --all",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "node scripts/prepare.mjs",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

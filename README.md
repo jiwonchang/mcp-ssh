@@ -33,14 +33,27 @@ An agent with a shell can already run `ssh host "command"`. This server adds wha
 
 ## Setup
 
-Requires Node.js 20 or later.
+Requires Node.js 22 or later, on Linux, macOS or Windows.
+
+There are two ways to get the server. Both end with a command your MCP client runs (step 3).
+
+**Run it from GitHub, without a checkout.** Needs Git. npm downloads and builds the server the first time, which takes a minute, and reuses that copy afterwards:
+
+```sh
+npx -y github:jiwonchang/mcp-ssh
+```
+
+**Or build it from source**, which is also the way to work on it. A downloaded ZIP of the repository works the same as a clone:
 
 ```sh
 git clone https://github.com/jiwonchang/mcp-ssh.git
 cd mcp-ssh
 npm install
-npm run build
 ```
+
+`npm install` compiles the server to `dist/`. Run `npm run build` after changing the source.
+
+The package is not on the npm registry yet. The name `mcp-ssh` there belongs to an unrelated project, so do not run `npx mcp-ssh`.
 
 ### 1. Describe your hosts
 
@@ -124,6 +137,12 @@ Plain and hashed `known_hosts` entries are supported. Wildcard patterns and `@ce
 The server speaks MCP over stdio: the client starts it on demand, so there is nothing to host or keep running.
 
 Claude Code:
+
+```sh
+claude mcp add ssh -- npx -y github:jiwonchang/mcp-ssh
+```
+
+or, for a build from source:
 
 ```sh
 claude mcp add ssh -- node /absolute/path/to/mcp-ssh/dist/index.js
