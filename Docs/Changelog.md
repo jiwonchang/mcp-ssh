@@ -4,6 +4,8 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 
 ## Unreleased
 
+## 0.1.0-dev.2 - 2026-11-29
+
 ### Added
 
 - Jump hosts: a host's `jump` setting names another configured host to connect through. The jump connection is shared, both host keys are checked, and a list of addresses still falls back in order. `ssh_list_hosts` shows which host a connection goes through.
