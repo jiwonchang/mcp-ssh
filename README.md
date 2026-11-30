@@ -1,6 +1,7 @@
 # mcp-ssh
 
 [![CI](https://github.com/jiwonchang/mcp-ssh/actions/workflows/ci.yml/badge.svg)](https://github.com/jiwonchang/mcp-ssh/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/%40jiwonchang%2Fmcp-ssh)](https://www.npmjs.com/package/@jiwonchang/mcp-ssh)
 
 An [MCP](https://modelcontextprotocol.io) server that gives AI agents SSH access to remote hosts.
 
