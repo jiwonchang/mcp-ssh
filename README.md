@@ -37,11 +37,13 @@ Requires Node.js 22 or later, on Linux, macOS or Windows.
 
 There are two ways to get the server. Both end with a command your MCP client runs (step 3).
 
-**Run it from GitHub, without a checkout.** Needs Git. npm downloads and builds the server the first time, which takes a minute, and reuses that copy afterwards:
+**Run it from npm, without a checkout.** npm downloads the server the first time and reuses that copy afterwards:
 
 ```sh
-npx -y github:jiwonchang/mcp-ssh
+npx -y @jiwonchang/mcp-ssh
 ```
+
+To run the latest unreleased code instead, use `npx -y github:jiwonchang/mcp-ssh`. That needs Git and builds the server on your machine, which takes a minute the first time.
 
 **Or build it from source**, which is also the way to work on it. A downloaded ZIP of the repository works the same as a clone:
 
@@ -53,7 +55,7 @@ npm install
 
 `npm install` compiles the server to `dist/`. Run `npm run build` after changing the source.
 
-The package is not on the npm registry yet. The name `mcp-ssh` there belongs to an unrelated project, so do not run `npx mcp-ssh`.
+Use the full name. Plain `mcp-ssh` on the npm registry is an unrelated project.
 
 ### 1. Describe your hosts
 
@@ -139,7 +141,7 @@ The server speaks MCP over stdio: the client starts it on demand, so there is no
 Claude Code:
 
 ```sh
-claude mcp add ssh -- npx -y github:jiwonchang/mcp-ssh
+claude mcp add ssh -- npx -y @jiwonchang/mcp-ssh
 ```
 
 or, for a build from source:
@@ -154,8 +156,8 @@ Other clients (Claude Desktop and similar) take an entry like this in their MCP 
 {
   "mcpServers": {
     "ssh": {
-      "command": "node",
-      "args": ["/absolute/path/to/mcp-ssh/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "@jiwonchang/mcp-ssh"],
       "env": { "LAB_PASSWORD": "..." }
     }
   }
