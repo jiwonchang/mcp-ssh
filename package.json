@@ -1,6 +1,6 @@
 {
   "name": "@jiwonchang/mcp-ssh",
-  "version": "0.1.0-dev.1",
+  "version": "0.1.0-dev.2",
   "description": "MCP server that gives AI agents safe, efficient SSH access to remote hosts: pooled connections, bounded command output and SFTP file operations.",
   "license": "MIT",
   "author": "jiwonchang",
