@@ -4,6 +4,8 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 
 ## Unreleased
 
+## 0.1.0-dev.1 - 2026-11-29
+
 ### Added
 
 - MCP server over stdio with a named host registry loaded from `~/.mcp-ssh/hosts.json` or `MCP_SSH_CONFIG`.
@@ -20,7 +22,7 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 - Background transfers: `ssh_transfer_start`, `ssh_transfer_status` and `ssh_transfer_cancel`. A transfer runs in its own process, reconnects after a dropped connection and continues partly copied files, tries a failing file 3 times and still copies everything else, can verify SHA-256 checksums, and keeps a report of every file it could not copy. It has two time limits: `maxIdleHours` (default 12) ends it when nothing has been copied for that long, and the optional `maxHours` ends it that long after the start whatever it is doing.
 - A host's `host` setting can be a list of addresses for the same machine. They are tried in order until an SSH server answers, so a host stays reachable when its name stops resolving or its address changes. Every address gets the same host key check, and an untrusted key or a refused login is reported instead of moving on to the next address. `ssh_list_hosts` shows which address an open connection is using.
 
-- The server can be run straight from GitHub with `npx -y github:jiwonchang/mcp-ssh`; npm builds it on install.
+- The server is published to npm and runs with `npx -y @jiwonchang/mcp-ssh`. It can also be run straight from GitHub with `npx -y github:jiwonchang/mcp-ssh`; npm builds it on install.
 - macOS is tested in CI alongside Linux and Windows.
 
 ### Security
