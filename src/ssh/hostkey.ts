@@ -13,28 +13,62 @@ function keyType(key: Buffer): string {
   return key.subarray(4, 4 + key.readUInt32BE(0)).toString('ascii');
 }
 
-function hostMatches(pattern: string, name: string): boolean {
-  if (pattern.startsWith('|1|')) {
-    const [, , salt, hash] = pattern.split('|');
-    if (!salt || !hash) return false;
-    const expected = createHmac('sha1', Buffer.from(salt, 'base64')).update(name).digest('base64');
-    return expected === hash;
-  }
-  return pattern === name;
+/** Matches text against an OpenSSH pattern, where `*` stands for any run of characters and `?` for one. */
+export function matchesPattern(pattern: string, text: string): boolean {
+  if (!/[*?]/.test(pattern)) return pattern === text;
+  const source = pattern
+    .split('')
+    .map((char) => (char === '*' ? '.*' : char === '?' ? '.' : /[A-Za-z0-9]/.test(char) ? char : `\\${char}`))
+    .join('');
+  return new RegExp(`^${source}$`, 's').test(text);
 }
 
 /**
- * Checks a server's host key against the text of an OpenSSH `known_hosts` file.
- * Supports plain and hashed host entries and `@revoked` markers. Wildcard and
- * negated patterns and `@cert-authority` lines are not matched.
+ * Whether a list of OpenSSH patterns selects a name: at least one pattern must
+ * match, and none of those written with a leading `!` may.
  */
-export function checkKnownHosts(
-  knownHosts: string,
-  host: string,
-  port: number,
-  key: Buffer,
-): KnownHostsVerdict {
-  const name = port === 22 ? host : `[${host}]:${port}`;
+export function matchesPatternList(patterns: string[], name: string): boolean {
+  let matched = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) {
+      if (matchesPattern(pattern.slice(1), name)) return false;
+    } else if (matchesPattern(pattern, name)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+/** Whether the host field of a known_hosts line selects a name (which is already lower case). */
+function hostsMatch(hosts: string, name: string): boolean {
+  const plain: string[] = [];
+  for (const pattern of hosts.split(',')) {
+    if (!pattern.startsWith('|1|')) {
+      plain.push(pattern.toLowerCase());
+      continue;
+    }
+    const [, , salt, hash] = pattern.split('|');
+    if (!salt || !hash) continue;
+    if (createHmac('sha1', Buffer.from(salt, 'base64')).update(name).digest('base64') === hash) return true;
+  }
+  return matchesPatternList(plain, name);
+}
+
+/** The name a host is recorded under in known_hosts: lower case, with the port unless it is 22. */
+export function knownHostsName(host: string, port: number): string {
+  const lower = host.toLowerCase();
+  return port === 22 ? lower : `[${lower}]:${port}`;
+}
+
+/**
+ * Checks a server's host key against the text of OpenSSH `known_hosts` files.
+ * `name` is the form the host is recorded under (see `knownHostsName`).
+ * Supports plain, wildcard, negated and hashed host entries and `@revoked`
+ * markers. Names are compared without regard to case, as OpenSSH does.
+ * `@cert-authority` lines are not matched.
+ */
+export function checkKnownHosts(knownHosts: string, name: string, key: Buffer): KnownHostsVerdict {
+  const lookup = name.toLowerCase();
   const type = keyType(key);
   const blob = key.toString('base64');
   let verdict: KnownHostsVerdict = 'unknown';
@@ -52,7 +86,7 @@ export function checkKnownHosts(
       if (entryKey === blob) return 'revoked';
       continue;
     }
-    if (!hosts.split(',').some((pattern) => hostMatches(pattern, name))) continue;
+    if (!hostsMatch(hosts, lookup)) continue;
     if (entryKey === blob) verdict = 'trusted';
     else if (entryType === type && verdict === 'unknown') verdict = 'changed';
   }

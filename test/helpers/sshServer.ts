@@ -10,15 +10,17 @@ import {
   rmSync,
   statSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
   existsSync,
   type Stats,
 } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { timingSafeEqual } from 'node:crypto';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import ssh2 from 'ssh2';
-import { fingerprint } from '../../src/ssh/hostkey.js';
+import { fingerprint, knownHostsName } from '../../src/ssh/hostkey.js';
 
 const { Server, utils } = ssh2;
 const { STATUS_CODE, flagsToString } = utils.sftp;
@@ -31,6 +33,12 @@ export interface TestSshServer {
   fingerprint: string;
   /** Local directory that the server's SFTP subsystem serves as its root. */
   root: string;
+  /** A private key file, without a passphrase, that TEST_USER may log in with. */
+  clientKeyPath: string;
+  /** The line a known_hosts file needs to trust this server under a host name or address. */
+  knownHostsLine(host: string): string;
+  /** How many onward connections the server has been asked to make, as a jump host. */
+  forwarded(): number;
   /** Cuts every open connection, as a network failure would. */
   dropConnections(): void;
   /** Set by a test to watch, or interfere with, SFTP writes as they arrive. */
@@ -40,7 +48,8 @@ export interface TestSshServer {
 
 /**
  * Starts a real SSH server on a loopback port. It accepts TEST_USER with
- * TEST_PASSWORD.
+ * TEST_PASSWORD, or with the key in `clientKeyPath`. It makes onward
+ * connections when asked, so it can stand in for a jump host.
  *
  * Exec requests: `fail` exits 3 with stderr, `hang` never finishes, `noreply`
  * is never answered at all, and anything else echoes the command and exits 0.
@@ -54,14 +63,21 @@ export interface TestSshServer {
 export async function startTestSshServer(): Promise<TestSshServer> {
   // About 1 in 300 keys from ssh2's ed25519 generator is rejected by ssh2's own
   // parser ("Malformed OpenSSH private key"), so generate until one parses.
-  let hostKey = utils.generateKeyPairSync('ed25519');
-  let parsed = utils.parseKey(hostKey.private);
-  while (parsed instanceof Error) {
-    hostKey = utils.generateKeyPairSync('ed25519');
-    parsed = utils.parseKey(hostKey.private);
-  }
+  const newKey = () => {
+    for (;;) {
+      const pair = utils.generateKeyPairSync('ed25519');
+      const parsed = utils.parseKey(pair.private);
+      if (!(parsed instanceof Error)) return { pair, parsed };
+    }
+  };
+  const { pair: hostKey, parsed } = newKey();
+  const { pair: clientKey, parsed: clientPublic } = newKey();
 
   const root = mkdtempSync(join(tmpdir(), 'mcp-ssh-sftp-'));
+  const keyDir = mkdtempSync(join(tmpdir(), 'mcp-ssh-key-'));
+  const clientKeyPath = join(keyDir, 'id_test');
+  writeFileSync(clientKeyPath, clientKey.private, { mode: 0o600 });
+  let forwards = 0;
 
   const hooks: TestSshServer['hooks'] = {};
   // The socket is destroyed, not closed politely, so the other side sees what a network failure looks like.
@@ -72,10 +88,33 @@ export async function startTestSshServer(): Promise<TestSshServer> {
     client.on('close', () => clients.delete(client as unknown as { _sock?: { destroy(): void } }));
     client.on('error', () => {});
     client.on('authentication', (ctx) => {
-      if (ctx.method === 'password' && ctx.username === TEST_USER && ctx.password === TEST_PASSWORD) ctx.accept();
-      else ctx.reject(['password']);
+      if (ctx.username !== TEST_USER) return ctx.reject(['password', 'publickey']);
+      if (ctx.method === 'password' && ctx.password === TEST_PASSWORD) return ctx.accept();
+      if (ctx.method === 'publickey') {
+        const expected = clientPublic.getPublicSSH();
+        const sameKey =
+          ctx.key.algo === clientPublic.type && ctx.key.data.length === expected.length && timingSafeEqual(ctx.key.data, expected);
+        // A client first asks whether the key would do, without a signature, and then proves it holds it.
+        if (sameKey && (!ctx.signature || clientPublic.verify(ctx.blob!, ctx.signature, ctx.hashAlgo) === true)) return ctx.accept();
+      }
+      ctx.reject(['password', 'publickey']);
     });
     client.on('ready', () => {
+      client.on('tcpip', (accept, reject, info) => {
+        forwards++;
+        let opened = false;
+        const onward = connect(info.destPort, info.destIP);
+        onward.on('connect', () => {
+          opened = true;
+          const channel = accept();
+          channel.pipe(onward).pipe(channel);
+          channel.on('close', () => onward.destroy());
+          onward.on('close', () => channel.end());
+        });
+        onward.on('error', () => {
+          if (!opened) reject();
+        });
+      });
       client.on('session', (accept) => {
         const session = accept();
         session.on('exec', (acceptExec, _reject, info) => {
@@ -101,6 +140,9 @@ export async function startTestSshServer(): Promise<TestSshServer> {
     port: (server.address() as AddressInfo).port,
     fingerprint: fingerprint(parsed.getPublicSSH()),
     root,
+    clientKeyPath,
+    knownHostsLine: (host) => `${knownHostsName(host, (server.address() as AddressInfo).port)} ${parsed.type} ${parsed.getPublicSSH().toString('base64')}`,
+    forwarded: () => forwards,
     hooks,
     dropConnections: () => {
       for (const client of clients) client._sock?.destroy();
@@ -109,6 +151,7 @@ export async function startTestSshServer(): Promise<TestSshServer> {
       new Promise((resolvePromise) =>
         server.close(() => {
           rmSync(root, { recursive: true, force: true });
+          rmSync(keyDir, { recursive: true, force: true });
           resolvePromise();
         }),
       ),
