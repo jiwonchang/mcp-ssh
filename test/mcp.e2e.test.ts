@@ -42,6 +42,15 @@ describe('the built server over stdio', () => {
             auth: { type: 'password', env: 'BOX_PASSWORD' },
             hostKeyFingerprint: sshServer.fingerprint,
           },
+          // The same server again, reached by asking it to connect onward to itself.
+          inner: {
+            host: '127.0.0.1',
+            port: sshServer.port,
+            username: TEST_USER,
+            auth: { type: 'password', env: 'BOX_PASSWORD' },
+            hostKeyFingerprint: sshServer.fingerprint,
+            jump: 'box',
+          },
         },
       }),
     );
@@ -77,6 +86,7 @@ describe('the built server over stdio', () => {
     expect(text.split('\n')).toEqual([
       `box: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell) - test server`,
       `roaming: ${TEST_USER}@::1 or 127.0.0.1:${sshServer.port} (not connected, posix shell)`,
+      `inner: ${TEST_USER}@127.0.0.1:${sshServer.port} (not connected, posix shell, through box)`,
     ]);
     expect(text).not.toContain(TEST_PASSWORD);
   });
@@ -89,6 +99,14 @@ describe('the built server over stdio', () => {
     const hosts = await callText('ssh_list_hosts', {});
     expect(hosts.text).toContain('(connected via 127.0.0.1, posix shell)');
   }, 20_000);
+
+  it('runs a command on a host behind a jump host', async () => {
+    const before = sshServer.forwarded();
+    const { text, isError } = await callText('ssh_exec', { host: 'inner', command: 'uptime' });
+    expect(isError).toBe(false);
+    expect(text).toMatch(/^exit code 0 /);
+    expect(sshServer.forwarded() - before).toBe(1);
+  });
 
   it('advertises its tools', async () => {
     const { tools } = await client.listTools();

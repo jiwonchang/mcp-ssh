@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import { hostAddresses, type Config } from './config.js';
+import type { Config } from './config.js';
 import { exec, type ExecResult } from './ssh/exec.js';
 import type { ConnectionPool } from './ssh/pool.js';
 import { spawn } from 'node:child_process';
@@ -76,11 +76,18 @@ export function createServer(config: Config, pool: ConnectionPool, options: Serv
         return names
           .map((name) => {
             const entry = config.hosts[name]!;
-            const addresses = hostAddresses(entry);
-            const via = addresses.length > 1 ? pool.connectedAddress(name) : undefined;
-            const state = !pool.isConnected(name) ? 'not connected' : via ? `connected via ${via}` : 'connected';
             const description = entry.description ? ` - ${entry.description}` : '';
-            return `${name}: ${entry.username}@${addresses.join(' or ')}:${entry.port} (${state}, ${entry.shell} shell)${description}`;
+            let target;
+            try {
+              target = pool.describe(name);
+            } catch (error) {
+              return `${name}: cannot be used: ${(error as Error).message}${description}`;
+            }
+            const via = target.addresses.length > 1 ? pool.connectedAddress(name) : undefined;
+            const state = !pool.isConnected(name) ? 'not connected' : via ? `connected via ${via}` : 'connected';
+            // A jump host that is itself configured is named; one that only the OpenSSH configuration names is not.
+            const jump = entry.jump ? `, through ${entry.jump}` : target.jump ? ', through a jump host' : '';
+            return `${name}: ${target.username}@${target.addresses.join(' or ')}:${target.port} (${state}, ${entry.shell} shell${jump})${description}`;
           })
           .join('\n');
       }),

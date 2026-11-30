@@ -76,9 +76,11 @@ Create `~/.mcp-ssh/hosts.json` (or point the `MCP_SSH_CONFIG` environment variab
 | Field | Default | Meaning |
 |---|---|---|
 | `host` | required | Hostname or IP address, or a list of them for one machine (below). |
-| `username` | required | Login user. |
+| `username` | required | Login user. Optional with `sshConfig`. |
 | `port` | `22` | SSH port. |
 | `auth` | `{ "type": "agent" }` | How to authenticate (below). |
+| `jump` | none | Name of another host in this file to connect through (below). |
+| `sshConfig` | `false` | Take what this entry leaves out from your `~/.ssh/config` (below). |
 | `hostKeyFingerprint` | none | Pins the host key, e.g. `SHA256:...` as printed by `ssh-keygen -lf`. |
 | `shell` | `posix` | The shell the host runs commands in: `posix`, or `cmd` for Windows. |
 | `description` | none | Shown to the model by `ssh_list_hosts`. |
@@ -103,6 +105,47 @@ This suits a machine whose address can change, or one reached by a different add
 - Once a server answers, that address is final. If its host key is not trusted or it refuses the login, the connection fails and the remaining addresses are not tried.
 - Every address is held to the same host key check. Without `hostKeyFingerprint`, each address needs its own entry in `known_hosts`, so pinning the fingerprint is the simpler choice here.
 - `ssh_list_hosts` shows which address an open connection is using.
+
+#### Hosts behind a jump host
+
+A host that can only be reached through another machine names that machine with `jump`:
+
+```json
+{
+  "hosts": {
+    "bastion": { "host": "bastion.example.com", "username": "deploy" },
+    "db1": { "host": "db1.internal", "username": "deploy", "jump": "bastion" }
+  }
+}
+```
+
+- The jump host is an entry like any other, with its own login and host key check, and it can have a jump host of its own.
+- The address of the host behind it is resolved by the jump host, so a name that only exists on the inner network works.
+- The connection to the jump host is shared by every host that goes through it. If it drops, those connections drop with it and the next call opens them again.
+- Both host keys are checked. Being reached through a jump host does not relax anything.
+
+#### Hosts already set up in `~/.ssh/config`
+
+If `ssh web1` already works on your machine, the entry can be this short:
+
+```json
+"web1": { "host": "web1", "sshConfig": true }
+```
+
+With `sshConfig`, `host` is the name you would give to `ssh`, and what the entry leaves out comes from your OpenSSH client configuration (`~/.ssh/config`, then the system-wide file). Anything written in the entry wins.
+
+| From the configuration | Used for |
+|---|---|
+| `HostName`, `Port`, `User` | Where to connect and as whom. Without `User`, your local account name, as with `ssh`. |
+| `IdentityFile`, `IdentityAgent` | Logging in, when the entry has no `auth`: the agent's keys first, then each key file. Without `IdentityFile`, the usual `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`. |
+| `ProxyJump` | Jump hosts, when the entry has no `jump`. Each one is looked up in the configuration too. |
+| `HostKeyAlias` | The name the host key is looked up under in `known_hosts`. |
+
+- `Host` blocks with wildcards and `!` exclusions, `Match all` and `Include` are understood. Other `Match` blocks are skipped.
+- A key file that needs a passphrase is passed over, because nothing here can ask for it. Add the key to your SSH agent instead.
+- Every other setting is ignored. In particular `StrictHostKeyChecking` and `UserKnownHostsFile` have no effect: host keys are always checked as described in step 2.
+- Only hosts listed in `hosts.json` can be used. Other hosts in your configuration stay out of reach, and a `ProxyJump` host is only passed through, never offered to the model by name.
+- The configuration is read again at each new connection, so a change takes effect after `ssh_reconnect`.
 
 #### Windows hosts
 
@@ -132,7 +175,7 @@ The server connects only when the host key is trusted. Either:
 - connect once yourself with `ssh user@host` so the key is recorded in `~/.ssh/known_hosts`, or
 - set `hostKeyFingerprint` for the host.
 
-Plain and hashed `known_hosts` entries are supported. Wildcard patterns and `@cert-authority` lines are not.
+The same `known_hosts` files are read as by `ssh`: yours (`~/.ssh/known_hosts`) and the system-wide one (`/etc/ssh/ssh_known_hosts`, or `%PROGRAMDATA%\ssh\ssh_known_hosts` on Windows). Plain, hashed and wildcard entries are supported, and upper and lower case in a host name do not matter. Host certificates (`@cert-authority` lines) are not supported: pin the fingerprint for such a host.
 
 ### 3. Register the server with your MCP client
 
@@ -192,7 +235,8 @@ Limits to know about:
 This server lets a model run commands on your machines. Treat it accordingly.
 
 - The model can run **any command the configured user can run**. There is no command filtering yet. Use a least-privilege account on each host.
-- Only hosts in the config file are reachable. The model cannot supply an address, user or credential.
+- Only hosts in the config file are reachable. The model cannot supply an address, user or credential. A jump host named only by `ProxyJump` in your OpenSSH configuration is passed through on the way to a configured host, and cannot be used by itself.
+- With `sshConfig`, where a host name leads is decided by your OpenSSH configuration files, so anyone who can edit those can redirect the connection. The host key check still applies.
 - `ssh_upload`, `ssh_download` and `ssh_transfer_start` read and write files on the machine running this server, with the permissions of the user running it. The model chooses the local path.
 - Secrets are read from the SSH agent, key files or environment variables. The config schema rejects unknown fields, so a password cannot be stored in it by mistake.
 - Host keys are always verified. An unknown or changed key refuses the connection and tells the model to ask you.
@@ -204,9 +248,9 @@ This server lets a model run commands on your machines. Treat it accordingly.
 - Interactive sessions (PTY) for prompts and REPLs.
 - Per-host policy: read-only mode, command allow and deny lists.
 - Audit log of every command and file change.
-- Jump hosts and port forwarding.
+- Port forwarding.
 - Line-based file reads and in-place string edits.
-- Reading hosts from `~/.ssh/config`.
+- Host certificates (`@cert-authority`).
 - Streamable HTTP transport for remote clients.
 
 ### To revisit

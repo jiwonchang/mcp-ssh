@@ -18,7 +18,8 @@ There is no linter or formatter configured. Follow `.editorconfig` and the style
 - `src/server.ts` registers the MCP tools and formats their results.
 - `src/config.ts` holds the host registry schema (zod) and loader.
 - `src/output.ts` is the bounded output buffer.
-- `src/ssh/pool.ts` manages connections, authentication and host key policy.
+- `src/ssh/pool.ts` manages connections, jump hosts, authentication and host key policy.
+- `src/ssh/target.ts` combines a host entry with the OpenSSH client configuration into what the pool connects to; `src/ssh/sshconfig.ts` reads that configuration.
 - `src/ssh/hostkey.ts` computes fingerprints and matches `known_hosts`.
 - `src/ssh/exec.ts` runs commands; `src/ssh/sftp.ts` does single-file operations; `src/ssh/transfer.ts` copies files and trees inside one tool call.
 - `src/jobs/engine.ts` is the background transfer: it reconnects, continues partly copied files and isolates per-file failures. `src/jobs/store.ts` keeps each job's state as a JSON file. `src/worker.ts` is the separate process the server starts to run one job.
@@ -29,7 +30,8 @@ There is no linter or formatter configured. Follow `.editorconfig` and the style
 
 - **stdout is the MCP protocol channel.** Never write to it (`console.log` included). Diagnostics go to stderr.
 - **Secrets never reach the model.** Tool input, tool output and error messages must not contain passwords, passphrases or key material. Config stays strict (`z.strictObject`) so secrets cannot be stored in it.
-- **Host key checking is not optional.** Do not add a way for a tool call to accept or skip a host key.
+- **Host key checking is not optional.** Do not add a way for a tool call to accept or skip a host key. The OpenSSH client configuration must not be able to relax it either: only the settings listed in `src/ssh/sshconfig.ts` are read.
+- **Only configured host names are reachable.** `ConnectionPool.get` refuses anything that is not a key of the host registry, which keeps `ProxyJump` hops out of reach of a tool call.
 - Tool failures are returned as `isError` results with a message the model can act on, not thrown.
 - A request made on a connection that has already closed is never answered. Background transfer work is therefore raced against `Link.lost` in `src/jobs/engine.ts`; keep that when adding steps.
 - **No tool call may wait forever.** Every request to a host goes through `call` or `callWithProgress` in `src/ssh/sftp.ts` (which time out), or through `exec` (which has its own timeout).

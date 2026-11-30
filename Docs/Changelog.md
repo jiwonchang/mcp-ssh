@@ -4,6 +4,21 @@ User-visible changes to mcp-ssh. Versions follow [Versioning](Conventions/Versio
 
 ## Unreleased
 
+### Added
+
+- Jump hosts: a host's `jump` setting names another configured host to connect through. The jump connection is shared, both host keys are checked, and a list of addresses still falls back in order. `ssh_list_hosts` shows which host a connection goes through.
+- `sshConfig`: a host entry can take what it leaves out from the OpenSSH client configuration (`~/.ssh/config` and the system-wide file): `HostName`, `Port`, `User`, `IdentityFile`, `IdentityAgent`, `ProxyJump` and `HostKeyAlias`. With it `username` is optional, and a host that already works with `ssh` needs only its name. Settings that relax host key checking are ignored.
+
+### Changed
+
+- Host keys are looked up in the same `known_hosts` files as `ssh` uses: `~/.ssh/known_hosts` and `known_hosts2`, and now also the system-wide `ssh_known_hosts` files. A key trusted for every user of the machine is therefore trusted here too.
+- Wildcard and negated host patterns in `known_hosts` are now matched.
+
+### Fixed
+
+- A host written with capital letters in `hosts.json` is now found in `known_hosts`, where OpenSSH records names in lower case. Previously it was reported as not trusted.
+- When the SSH agent cannot be reached, the error now says so instead of only "All configured authentication methods failed".
+
 ## 0.1.0-dev.1 - 2026-11-29
 
 ### Added

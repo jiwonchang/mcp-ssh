@@ -16,6 +16,17 @@
       "host": "198.51.100.5",
       "username": "pi",
       "auth": { "type": "password", "env": "LAB_PASSWORD" }
+    },
+    "internal": {
+      "host": "app.internal.example.com",
+      "username": "deploy",
+      "jump": "web1",
+      "description": "Reached through web1"
+    },
+    "staging": {
+      "host": "staging",
+      "sshConfig": true,
+      "description": "Settings come from ~/.ssh/config"
     }
   }
 }
